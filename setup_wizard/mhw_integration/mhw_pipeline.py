@@ -166,6 +166,7 @@ class MHW_OT_ConvertTextures(Operator):
             source_dir=sdir,
             out_dir=odir,
             lift_matcap_tights=lift,
+            meshes=[o for o in context.scene.objects if o.type == "MESH"],
             mmd_atlas_override_path=mmd_override or None,
         )
         context.scene["mhw_textures_result_json"] = json.dumps(res, default=str)
@@ -319,6 +320,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
                     source_dir=sdir,
                     out_dir=odir,
                     lift_matcap_tights=(props.lift_matcap_tights if props else True),
+                    meshes=meshes,
                     mmd_atlas_override_path=mmd_override or None,
                 )
             except ImportError:

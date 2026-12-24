@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -315,7 +316,7 @@ def load_material_metadata(source_dir: str) -> Dict[str, Dict[str, Any]]:
         is_hair = any(k in nl for k in ("hair", "bang", "fur")) and "hairpin" not in nl
         is_eye = ("eye" in nl) and ("eyebrow" not in nl) and ("eyelash" not in nl)
         is_face = ("face" in nl) or ("eyebrow" in nl) or ("lash" in nl)
-        is_weapon = any(k in nl for k in ("weapon", "katana", "pet", "sword"))
+        is_weapon = bool(re.search(r"weapon|katana|sword|(?:^|_)pet(?:_|$)", nl))
         has_socks_matcap = any(
             any(k in (mc["name"] or "").lower() for k in ("socks", "stocking", "tights"))
             for mc in resolved["matcaps"]
@@ -329,7 +330,9 @@ def load_material_metadata(source_dir: str) -> Dict[str, Dict[str, Any]]:
                 "_SrcBlend": src_blend,
                 "_DstBlend": dst_blend,
                 "_AlphaClip": alpha_clip,
+                "_Cutoff": floats.get("_Cutoff", 0.5),
             },
+            "is_alpha_clip": int(round(alpha_clip)) == 1,
             "is_opaque_shader": is_opaque_shader,
             "is_double_sided": double_sided,
             "is_hair_material": is_hair,
@@ -389,69 +392,165 @@ def _save_image_rgba_u8(arr_u8: np.ndarray, out_path: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Matcap tights: find the exact texture area instead of touching every dark pixel
+# ---------------------------------------------------------------------------
+
+LEG_BONE_KEYWORDS = ("thigh", "calf", "knee")
+
+
+def canonical_material_name(name: str) -> str:
+    """``MAT_X.001`` -> ``mat_x`` so Blender duplicates match the game's material JSON."""
+    return re.sub(r"\.\d{3}$", "", (name or "").strip()).lower()
+
+
+def _mesh_islands(me) -> Dict[int, List[int]]:
+    """Polygon indices per connected piece (UV-seam twins at the same position count as connected)."""
+    parent = list(range(len(me.vertices)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen: Dict[tuple, int] = {}
+    for v in me.vertices:
+        key = tuple(round(c * 20000) for c in v.co)
+        parent[find(v.index)] = find(seen.setdefault(key, v.index))
+    for p in me.polygons:
+        for vi in p.vertices[1:]:
+            parent[find(vi)] = find(p.vertices[0])
+    out: Dict[int, List[int]] = {}
+    for p in me.polygons:
+        out.setdefault(find(p.vertices[0]), []).append(p.index)
+    return out
+
+
+def _raster_uv(me, poly_indices, w: int, h: int, pad: int = 6) -> np.ndarray:
+    """Boolean ``(H, W)`` mask of the texels these polygons use (rows bottom-up like Blender pixels)."""
+    mask = np.zeros((h, w), bool)
+    uv = me.uv_layers[0].data
+    for pi in poly_indices:
+        loops = me.polygons[pi].loop_indices
+        pts = np.array([uv[li].uv[:] for li in loops], dtype=np.float64)
+        pts -= np.floor(pts.mean(axis=0))
+        pts *= (w, h)
+        for k in range(1, len(pts) - 1):
+            a, b, c = pts[0], pts[k], pts[k + 1]
+            x0, y0 = np.floor(np.minimum(np.minimum(a, b), c)).astype(int)
+            x1, y1 = np.ceil(np.maximum(np.maximum(a, b), c)).astype(int)
+            den = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            if abs(den) < 1e-9:
+                continue
+            gy, gx = np.mgrid[y0:y1 + 1, x0:x1 + 1]
+            px, py = gx + 0.5, gy + 0.5
+            u = ((px - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (py - a[1])) / den
+            v = ((b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1])) / den
+            hit = (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+            mask[gy[hit] % h, gx[hit] % w] = True
+    for _ in range(pad):  # bleed into the gutter so mipmaps do not pull the old black back in
+        grown = mask.copy()
+        grown[1:] |= mask[:-1]
+        grown[:-1] |= mask[1:]
+        grown[:, 1:] |= mask[:, :-1]
+        grown[:, :-1] |= mask[:, 1:]
+        mask = grown
+    return mask
+
+
+def find_tights_masks(meshes, materials: Dict[str, Dict[str, Any]], max_luma: float = 8.0) -> Dict[str, np.ndarray]:
+    """``{albedo path: mask}`` of near-black leg pieces whose material relies on a socks/tights matcap."""
+    masks: Dict[str, np.ndarray] = {}
+    for obj in meshes or []:
+        if obj.type != "MESH" or not obj.data.uv_layers or obj.name.startswith("MHW_Outline_"):
+            continue
+        me = obj.data
+        slot_path = {}
+        for i, m in enumerate(me.materials):
+            info = materials.get(canonical_material_name(m.name)) if m else None
+            path = info["textures"].get("main_d") if info and info["has_socks_matcap"] else None
+            if path and os.path.isfile(path):
+                slot_path[i] = path
+        if not slot_path:
+            continue
+        leg = {g.index for g in obj.vertex_groups if any(k in g.name.lower() for k in LEG_BONE_KEYWORDS)}
+        images = {p: _load_image_rgba_u8(p) for p in set(slot_path.values())}
+        uv = me.uv_layers[0].data
+        found = []
+        for polys in _mesh_islands(me).values():
+            polys = [pi for pi in polys if me.polygons[pi].material_index in slot_path]
+            if not polys:
+                continue
+            verts = {vi for pi in polys for vi in me.polygons[pi].vertices}
+            leg_w = sum(g.weight for vi in verts for g in me.vertices[vi].groups if g.group in leg)
+            if leg_w < 0.4 * len(verts):
+                continue
+            path = slot_path[me.polygons[polys[0]].material_index]
+            arr, w, h = images[path]
+            luma = []
+            for pi in polys:
+                c = np.mean([uv[li].uv[:] for li in me.polygons[pi].loop_indices], axis=0) % 1.0
+                luma.append(float(arr[int(c[1] * h) % h, int(c[0] * w) % w, :3] @ np.array([0.2126, 0.7152, 0.0722])))
+            if np.median(luma) > max_luma:
+                continue
+            found.append((sum(me.polygons[pi].area for pi in polys), path, polys, w, h))
+        # Straps and buckles on the leg can be black on purpose: only the big pieces are tights
+        biggest = max((f[0] for f in found), default=0.0)
+        for area, path, polys, w, h in found:
+            if area >= 0.2 * biggest:
+                m = _raster_uv(me, polys, w, h)
+                masks[path] = masks[path] | m if path in masks else m
+    return masks
+
+
+# ---------------------------------------------------------------------------
 # MHW Texture Conversion Primitives
 # ---------------------------------------------------------------------------
 
 def convert_albedo_to_bml(
     src_path: str,
     out_path: str,
-    flatten_alpha: bool = True,
-    lift_dark_tights: bool = True,
-    has_socks_matcap: bool = False,
-    dark_luma_threshold: float = 15.0,
+    alpha_mode: str = "opaque",
+    alpha_cutoff: float = 0.5,
+    tights_mask: Optional[np.ndarray] = None,
     lift_target_luma: float = 30.0,
+    lift_knee_luma: float = 90.0,
     mmd_atlas_override_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Convert ZZZ ``_D`` albedo PNG to MHW-ready ``*_BML.png`` (sRGB BC7 target).
 
-    - When ``mmd_atlas_override_path`` is supplied and exists, uses it as a zero-bake
-      atlas drop-in (e.g. Official MMD ``tex/髮.png`` for shaded tights + opaque bangs).
-    - Flattens soft-alpha shader masks (``1..249``) to opaque ``255`` when ``flatten_alpha=True``
-      so MHW never renders stippled screen-door dither on opaque hair/cloth.
-    - Lifts MatCap-dependent near-pitch-black tights (``luma < dark_luma_threshold``)
-      via a smooth shadow-lift curve so legs remain legible in MHW without MatCap shaders.
+    - ``mmd_atlas_override_path``: optional official MMD atlas used instead of ``src_path``.
+    - ``alpha_mode``: ``opaque`` (alpha 255, no dither), ``cut`` (alpha-clipped lace / cards, hard cut
+      at the material's own cutoff) or ``keep`` (soft alpha, eyes).
+    - ``tights_mask``: texels of matcap tights (``find_tights_masks``). Only these are brightened, with
+      one straight curve (black -> ``lift_target_luma``, unchanged from ``lift_knee_luma`` up), so darker
+      paint always stays darker than lighter paint.
     """
-    used_override = False
-    active_src = src_path
-    if mmd_atlas_override_path and os.path.isfile(mmd_atlas_override_path):
-        active_src = mmd_atlas_override_path
-        used_override = True
+    used_override = bool(mmd_atlas_override_path and os.path.isfile(mmd_atlas_override_path))
+    active_src = mmd_atlas_override_path if used_override else src_path
 
     arr, w, h = _load_image_rgba_u8(active_src)
-    orig_alpha = arr[:, :, 3].copy()
-    soft_alpha_px = int(np.sum((orig_alpha > 0) & (orig_alpha < 250)))
-    zero_alpha_px = int(np.sum(orig_alpha == 0))
+    alpha = arr[:, :, 3]
+    soft_alpha_px = int(np.sum((alpha > 0) & (alpha < 250)))
+    zero_alpha_px = int(np.sum(alpha == 0))
+    out = arr.copy()
 
-    rgb_f = arr[:, :, :3].astype(np.float32)
-    luma_before = 0.2126 * rgb_f[:, :, 0] + 0.7152 * rgb_f[:, :, 1] + 0.0722 * rgb_f[:, :, 2]
-
-    # Detect & lift pitch-black MatCap-dependent tights (skip when using already-shaded MMD override)
     lifted_px = 0
-    dark_luma_before = None
-    dark_luma_after = None
-    if lift_dark_tights and not used_override:
-        dark_mask = (luma_before < dark_luma_threshold) & (orig_alpha >= 250)
-        dark_share = float(dark_mask.mean())
-        # Trigger if material declares socks MatCap OR significant near-pitch-black opaque area (>1.5%)
-        if has_socks_matcap or dark_share >= 0.015:
-            lifted_px = int(dark_mask.sum())
-            if lifted_px > 0:
-                dark_luma_before = float(luma_before[dark_mask].mean())
-                # Smooth shadow-lift curve: strongest lift near black (0), tapering smoothly to 0 at threshold
-                t = np.clip((dark_luma_threshold - luma_before) / max(1.0, dark_luma_threshold), 0.0, 1.0)
-                smooth = t * t * (3.0 - 2.0 * t)
-                boost = smooth * max(0.0, lift_target_luma - dark_luma_before)
-                for ch in range(3):
-                    rgb_f[:, :, ch] = np.where(dark_mask, np.clip(rgb_f[:, :, ch] + boost, 0.0, 255.0), rgb_f[:, :, ch])
-                luma_after = 0.2126 * rgb_f[:, :, 0] + 0.7152 * rgb_f[:, :, 1] + 0.0722 * rgb_f[:, :, 2]
-                dark_luma_after = float(luma_after[dark_mask].mean())
+    luma_before = luma_after = None
+    if tights_mask is not None and not used_override and tights_mask.shape == (h, w):
+        weights = np.array([0.2126, 0.7152, 0.0722], np.float32)
+        rgb = arr[tights_mask][:, :3].astype(np.float32)
+        luma = rgb @ weights
+        boost = np.maximum(0.0, lift_target_luma * (1.0 - luma / lift_knee_luma))
+        lifted = np.clip(rgb + boost[:, None], 0, 255)
+        out[tights_mask, :3] = np.rint(lifted).astype(np.uint8)
+        lifted_px = int((boost > 0).sum())
+        luma_before, luma_after = round(float(luma.mean()), 2), round(float((lifted @ weights).mean()), 2)
 
-    out = np.empty_like(arr)
-    out[:, :, :3] = np.clip(np.rint(rgb_f), 0, 255).astype(np.uint8)
-    if flatten_alpha:
+    if alpha_mode == "opaque":
         out[:, :, 3] = 255
-    else:
-        out[:, :, 3] = orig_alpha
+    elif alpha_mode == "cut":
+        out[:, :, 3] = np.where(alpha >= alpha_cutoff * 255.0, 255, 0).astype(np.uint8)
 
     _save_image_rgba_u8(out, out_path)
 
@@ -461,13 +560,13 @@ def convert_albedo_to_bml(
         "width": w,
         "height": h,
         "used_mmd_override": used_override,
-        "alpha_flattened": bool(flatten_alpha),
+        "alpha_mode": alpha_mode,
         "soft_alpha_px_before": soft_alpha_px,
         "zero_alpha_px_before": zero_alpha_px,
         "alpha_min_after": int(out[:, :, 3].min()),
-        "dark_tights_lifted_px": lifted_px,
-        "dark_region_luma_before": round(dark_luma_before, 2) if dark_luma_before is not None else None,
-        "dark_region_luma_after": round(dark_luma_after, 2) if dark_luma_after is not None else None,
+        "tights_lifted_px": lifted_px,
+        "tights_luma_before": luma_before,
+        "tights_luma_after": luma_after,
     }
 
 
@@ -566,10 +665,22 @@ def convert_character_textures(
     skip_weapon_materials: bool = True,
     hair_roughness: float = 0.90,
     derive_rmt_from_mask: bool = False,
+    meshes=None,
 ) -> Dict[str, Any]:
-    """Convert all ZZZ character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``."""
+    """Convert all ZZZ character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``.
+
+    ``meshes`` (the prepared scene) limits the work to materials that are still used and tells the
+    tights fix where the legs are. Without it every material converts and tights stay as they are.
+    """
     os.makedirs(out_dir, exist_ok=True)
     materials = load_material_metadata(source_dir)
+    skipped: List[str] = []
+    if meshes:
+        used = {canonical_material_name(m.name) for o in meshes if o.type == "MESH" for m in o.data.materials if m}
+        if used & set(materials):
+            skipped = sorted(v["material_name"] for k, v in materials.items() if k not in used)
+            materials = {k: v for k, v in materials.items() if k in used}
+    tights = find_tights_masks(meshes, materials) if (lift_matcap_tights and meshes) else {}
 
     manifest_entries: List[Dict[str, Any]] = []
     material_reports: Dict[str, Any] = {}
@@ -599,9 +710,10 @@ def convert_character_textures(
             # Strip trailing _D if present for cleaner MHW naming
             base_stem = d_stem[:-2] if d_stem.lower().endswith("_d") else d_stem
             is_eye_soft = info["is_eye_material"]
-            bml_key = f"{base_stem.lower()}_{'eye' if is_eye_soft else 'opaque'}"
+            alpha_mode = "keep" if is_eye_soft else ("cut" if info["is_alpha_clip"] else "opaque")
+            bml_key = f"{base_stem.lower()}_{alpha_mode}"
             if bml_key not in converted_bml:
-                suffix = "_Eye_BML.png" if is_eye_soft else "_BML.png"
+                suffix = {"keep": "_Eye_BML.png", "cut": "_Cut_BML.png", "opaque": "_BML.png"}[alpha_mode]
                 bml_out = os.path.join(out_dir, f"{base_stem}{suffix}")
                 # Apply MMD override only to Body Map1 / socks-matcap atlas if provided
                 override = (
@@ -612,9 +724,9 @@ def convert_character_textures(
                 bml_res = convert_albedo_to_bml(
                     src_path=d_path,
                     out_path=bml_out,
-                    flatten_alpha=(not is_eye_soft),
-                    lift_dark_tights=(lift_matcap_tights and not info["is_face_material"] and not is_eye_soft),
-                    has_socks_matcap=info["has_socks_matcap"],
+                    alpha_mode=alpha_mode,
+                    alpha_cutoff=info["floats"]["_Cutoff"],
+                    tights_mask=tights.get(d_path),
                     mmd_atlas_override_path=override,
                 )
                 converted_bml[bml_key] = bml_out
@@ -637,7 +749,10 @@ def convert_character_textures(
                         "dxgi_format": "BC7_UNORM_SRGB",
                         "u32_17_srgb": 1,
                         "texconv_args": ["-f", "BC7_UNORM_SRGB", "-srgb", "-y"],
-                        "notes": "sRGB albedo with flattened opaque alpha (no dither speckles).",
+                        "notes": (
+                            "sRGB albedo, alpha hard-cut at the game's own cutoff; needs a cutout material."
+                            if alpha_mode == "cut" else "sRGB albedo with opaque alpha (no dither speckles)."
+                        ),
                         "stats": bml_res,
                     })
             mrep["outputs"]["bml"] = converted_bml[bml_key]
@@ -711,6 +826,7 @@ def convert_character_textures(
         "source_dir": os.path.abspath(source_dir),
         "output_dir": os.path.abspath(out_dir),
         "material_count": len(material_reports),
+        "skipped_unused_materials": skipped,
         "texture_count": len(manifest_entries),
         "texconv_rules": {
             "albedo_bml": "texconv.exe -f BC7_UNORM_SRGB -srgb -y <file>  (MHW .tex fmt=31, u32@17=1)",
