@@ -9,6 +9,10 @@ description: Acknowledgements, contributors, and assets credits.
 
 - [michael-gh1/Addons-And-Tools-For-Blender-miHoYo-Shaders](https://github.com/michael-gh1/Addons-And-Tools-For-Blender-miHoYo-Shaders)
 
+### MHW: Iceborne Mode (fork)
+
+- [kong1912/gacha-setup-mhw](https://github.com/kong1912/gacha-setup-mhw)
+
 ### Genshin Impact
 
 - **[@Festivity](https://github.com/festivities)** — Genshin & HSR shaders · [GitHub](https://github.com/festivities) · [YouTube](https://www.youtube.com/channel/UCXCTHNBA8TVs0s5aQuNtWwg) · [X](https://x.com/festivizing)
