@@ -25,7 +25,7 @@ class MHW_OT_DeleteEyeshadowStrips(Operator):
 
 
 class MHW_OT_SelfLineCloth(Operator):
-    """Build single-sided plain matte inner lining for _Cull=0 open cloth panels"""
+    """Build the inside of open double-sided cloth (coat, skirt) in the colour of the cloth itself"""
     bl_idname = "mhw_gacha.self_line_cloth"
     bl_label = "Self-Line Double-Sided Cloth"
     bl_options = {"REGISTER", "UNDO"}
@@ -88,14 +88,15 @@ class MHW_OT_GenerateOutlines(Operator):
 
 
 class MHW_OT_SyncFaceOutlineWeights(Operator):
-    """Copy exact vertex weights from face mesh(es) onto their MHW_Outline_* shells (post CH-04/HelmFace weighting)"""
+    """Copy the weights of every mesh onto its outline and lining. Run it after any weight change (face bones, retarget, cloth)"""
     bl_idname = "mhw_gacha.sync_face_outline_weights"
-    bl_label = "Sync Face Outline Weights"
+    bl_label = "Sync Outline and Lining Weights"
     bl_options = {"REGISTER", "UNDO"}
 
+    only_faces: BoolProperty(name="Only Faces", default=False)
     source_face_name: StringProperty(
         name="Source Face Mesh (Optional)",
-        description="Optional exact source face mesh name; leave empty to auto-match all MHW_Outline_*face* shells",
+        description="Optional exact source face mesh name; leave empty to sync every outline and lining",
         default="",
     )
     outline_mesh_name: StringProperty(
@@ -107,7 +108,7 @@ class MHW_OT_SyncFaceOutlineWeights(Operator):
     def execute(self, context):
         from setup_wizard.mhw_integration.mhw_outlines import (
             sync_outline_weights_from_source,
-            sync_all_face_outline_weights,
+            sync_all_shell_weights,
         )
         if self.source_face_name and self.outline_mesh_name:
             src = bpy.data.objects.get(self.source_face_name)
@@ -117,10 +118,10 @@ class MHW_OT_SyncFaceOutlineWeights(Operator):
                 return {"CANCELLED"}
             results = [sync_outline_weights_from_source(src, ol)]
         else:
-            results = sync_all_face_outline_weights(context=context)
+            results = sync_all_shell_weights(context=context, only_faces=self.only_faces)
 
         if not results:
-            self.report({"WARNING"}, "No face outline shell (MHW_Outline_*face*) found to sync.")
+            self.report({"WARNING"}, "No outline or lining found to sync.")
             return {"CANCELLED"}
 
         context.scene["mhw_face_outline_sync_json"] = json.dumps(results, default=str)
@@ -128,7 +129,7 @@ class MHW_OT_SyncFaceOutlineWeights(Operator):
         max_err = max(r["max_abs_weight_diff"] for r in results)
         self.report(
             {"INFO"},
-            f"Synced {len(results)} face outline shell(s) ({total_v} verts, max_diff={max_err:.6f}).",
+            f"Synced {len(results)} outline / lining mesh(es) ({total_v} verts, max_diff={max_err:.6f}).",
         )
         return {"FINISHED"}
 
@@ -230,6 +231,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
         )
         from setup_wizard.mhw_integration.mhw_cloth_liner import self_line_double_sided_cloth
         from setup_wizard.mhw_integration.mhw_outlines import generate_mhw_outlines
+        from setup_wizard.mhw_integration.mhw_names import is_generated_shell
 
         props = _get_props(context)
         if props is not None:
@@ -261,7 +263,8 @@ class MHW_OT_RunZZZMHWPrep(Operator):
             }
         else:
             armature = next((o for o in context.scene.objects if o.type == "ARMATURE"), None)
-            meshes = [o for o in context.scene.objects if o.type == "MESH"]
+            # Outlines and linings of an earlier run are rebuilt below, never used as input
+            meshes = [o for o in context.scene.objects if o.type == "MESH" and not is_generated_shell(o.name)]
 
         # 2. Hard-delete stencils/junk/props + prune unused bones
         if props is None or props.delete_stencils_and_props:
@@ -320,7 +323,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
                     source_dir=sdir,
                     out_dir=odir,
                     lift_matcap_tights=(props.lift_matcap_tights if props else True),
-                    meshes=meshes,
+                    meshes=[o for o in context.scene.objects if o.type == "MESH"],
                     mmd_atlas_override_path=mmd_override or None,
                 )
             except ImportError:

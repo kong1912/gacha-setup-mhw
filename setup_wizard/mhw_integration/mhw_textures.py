@@ -395,6 +395,8 @@ def _save_image_rgba_u8(arr_u8: np.ndarray, out_path: str) -> None:
 # Matcap tights: find the exact texture area instead of touching every dark pixel
 # ---------------------------------------------------------------------------
 
+LINING_PALETTE_IMAGE = "MHW_Cloth_InnerLining_BML"
+
 LEG_BONE_KEYWORDS = ("thigh", "calf", "knee")
 
 
@@ -403,8 +405,8 @@ def canonical_material_name(name: str) -> str:
     return re.sub(r"\.\d{3}$", "", (name or "").strip()).lower()
 
 
-def _mesh_islands(me) -> Dict[int, List[int]]:
-    """Polygon indices per connected piece (UV-seam twins at the same position count as connected)."""
+def _mesh_islands(me, weld: bool = True) -> Dict[int, List[int]]:
+    """Polygon indices per connected piece. ``weld`` joins pieces across UV seams (same position)."""
     parent = list(range(len(me.vertices)))
 
     def find(i):
@@ -414,7 +416,7 @@ def _mesh_islands(me) -> Dict[int, List[int]]:
         return i
 
     seen: Dict[tuple, int] = {}
-    for v in me.vertices:
+    for v in me.vertices if weld else ():
         key = tuple(round(c * 20000) for c in v.co)
         parent[find(v.index)] = find(seen.setdefault(key, v.index))
     for p in me.polygons:
@@ -521,7 +523,7 @@ def convert_albedo_to_bml(
 
     - ``mmd_atlas_override_path``: optional official MMD atlas used instead of ``src_path``.
     - ``alpha_mode``: ``opaque`` (alpha 255, no dither), ``cut`` (alpha-clipped lace / cards, hard cut
-      at the material's own cutoff) or ``keep`` (soft alpha, eyes).
+      at the material's own cutoff), ``keep`` / ``soft`` (alpha untouched: eyes / see-through cloth).
     - ``tights_mask``: texels of matcap tights (``find_tights_masks``). Only these are brightened, with
       one straight curve (black -> ``lift_target_luma``, unchanged from ``lift_knee_luma`` up), so darker
       paint always stays darker than lighter paint.
@@ -657,6 +659,45 @@ def convert_masks_to_mhw_rmt(
 # High-Level Batch Converter + TexConv Manifest Builder
 # ---------------------------------------------------------------------------
 
+def _write_shell_textures(meshes, out_dir: str) -> List[Dict[str, Any]]:
+    """Small textures for the parts this add-on builds itself: outline ink and cloth lining."""
+    names = {m.name.split(".")[0] for o in meshes if o.type == "MESH" for m in o.data.materials if m}
+    entries: List[Dict[str, Any]] = []
+
+    def add(fname, px, role, dxgi, fmt, srgb, notes):
+        _save_image_rgba_u8(px, os.path.join(out_dir, fname))
+        entries.append({
+            "file": fname,
+            "role": role,
+            "tex_format_id": fmt,
+            "dxgi_format": dxgi,
+            "u32_17_srgb": 1,
+            "texconv_args": ["-f", dxgi] + (["-srgb"] if srgb else []) + ["-y"],
+            "notes": notes,
+            "stats": {"width": px.shape[1], "height": px.shape[0]},
+        })
+
+    def flat(rgb, size=16):
+        px = np.empty((size, size, 4), np.uint8)
+        px[...] = (*rgb, 255)
+        return px
+
+    if any(n.startswith("MHW_Out") for n in names):
+        # (48, 48, 56) is the preview ink (0.03, 0.03, 0.04 linear)
+        add("MHW_Outline_BML.png", flat((48, 48, 56)), "albedo_bml", "BC7_UNORM_SRGB", 31, True, "Outline ink.")
+        add("MHW_Outline_RMT.png", flat((250, 0, 0)), "rmt", "BC7_UNORM", 30, False, "Outline: fully matte.")
+    img = bpy.data.images.get(LINING_PALETTE_IMAGE)
+    if img is not None and any(n == "MHW_Cloth_InnerLining" for n in names):
+        w, h = img.size
+        buf = np.empty(w * h * 4, np.float32)
+        img.pixels.foreach_get(buf)
+        px = np.rint(np.clip(buf, 0, 1) * 255).astype(np.uint8).reshape(h, w, 4)
+        add(LINING_PALETTE_IMAGE + ".png", px, "albedo_bml", "BC7_UNORM_SRGB", 31, True,
+            "Cloth lining colours, one flat cell per cloth piece: no mipmaps needed.")
+        add("MHW_Cloth_InnerLining_RMT.png", flat((255, 0, 0)), "rmt", "BC7_UNORM", 30, False, "Lining: fully matte.")
+    return entries
+
+
 def convert_character_textures(
     source_dir: str,
     out_dir: str,
@@ -710,10 +751,15 @@ def convert_character_textures(
             # Strip trailing _D if present for cleaner MHW naming
             base_stem = d_stem[:-2] if d_stem.lower().endswith("_d") else d_stem
             is_eye_soft = info["is_eye_material"]
-            alpha_mode = "keep" if is_eye_soft else ("cut" if info["is_alpha_clip"] else "opaque")
+            if is_eye_soft:
+                alpha_mode = "keep"
+            elif info["is_alpha_clip"]:
+                alpha_mode = "cut"
+            else:
+                alpha_mode = "opaque" if info["is_opaque_shader"] else "soft"
             bml_key = f"{base_stem.lower()}_{alpha_mode}"
             if bml_key not in converted_bml:
-                suffix = {"keep": "_Eye_BML.png", "cut": "_Cut_BML.png", "opaque": "_BML.png"}[alpha_mode]
+                suffix = {"keep": "_Eye_BML.png", "soft": "_Soft_BML.png", "cut": "_Cut_BML.png", "opaque": "_BML.png"}[alpha_mode]
                 bml_out = os.path.join(out_dir, f"{base_stem}{suffix}")
                 # Apply MMD override only to Body Map1 / socks-matcap atlas if provided
                 override = (
@@ -751,7 +797,9 @@ def convert_character_textures(
                         "texconv_args": ["-f", "BC7_UNORM_SRGB", "-srgb", "-y"],
                         "notes": (
                             "sRGB albedo, alpha hard-cut at the game's own cutoff; needs a cutout material."
-                            if alpha_mode == "cut" else "sRGB albedo with opaque alpha (no dither speckles)."
+                            if alpha_mode == "cut" else
+                            "sRGB albedo with its see-through parts kept; needs a blended material."
+                            if alpha_mode == "soft" else "sRGB albedo with opaque alpha (no dither speckles)."
                         ),
                         "stats": bml_res,
                     })
@@ -820,6 +868,9 @@ def convert_character_textures(
             })
         mrep["outputs"]["rmt"] = converted_rmt[rmt_key]
         material_reports[mname] = mrep
+
+    if meshes:
+        manifest_entries.extend(_write_shell_textures(meshes, out_dir))
 
     manifest = {
         "schema_version": 1,

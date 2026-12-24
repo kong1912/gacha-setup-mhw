@@ -44,7 +44,7 @@ class MHW_PT_IcebornePipeline(Panel):
             note = tbox.column(align=True)
             note.scale_y = 0.85
             note.label(text="If rigging CH-04 anime face bones afterwards,", icon="INFO")
-            note.label(text="run Sync Face Outline Weights or defer face outline.")
+            note.label(text="run Sync Outline + Lining Weights or defer face outline.")
         opts.prop(props, "lift_matcap_tights")
         opts.prop(props, "skip_miyabi_arm_lower")
         opts.prop(props, "mmd_atlas_override_path")
@@ -54,9 +54,9 @@ class MHW_PT_IcebornePipeline(Panel):
         steps.label(text="Individual MHW Steps", icon="TOOL_SETTINGS")
         scol = steps.column(align=True)
         scol.operator("mhw_gacha.delete_eyeshadow_strips", text="Delete ZZZ Eyeshadow Strips", icon="X")
-        scol.operator("mhw_gacha.self_line_cloth", text="Self-Line Double-Sided Cloth", icon="MOD_SOLIDIFY")
+        scol.operator("mhw_gacha.self_line_cloth", text="Line Open Cloth", icon="MOD_SOLIDIFY")
         scol.operator("mhw_gacha.generate_outlines", text="Generate MHW Outlines", icon="GEOMETRY_NODES")
-        scol.operator("mhw_gacha.sync_face_outline_weights", text="Sync Face Outline Weights", icon="GROUP_VERTEX")
+        scol.operator("mhw_gacha.sync_face_outline_weights", text="Sync Outline + Lining Weights", icon="GROUP_VERTEX")
         scol.operator("mhw_gacha.convert_textures", text="Convert MHW Textures", icon="TEXTURE")
         scol.operator("mhw_gacha.audit_readiness", text="Run MHW Readiness Audit", icon="CHECKMARK")
 

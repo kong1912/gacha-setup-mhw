@@ -25,7 +25,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
-from .mhw_names import has_word, is_finger_bone, mhbone_id
+from .mhw_names import LINING_SUFFIX, OUTLINE_PREFIX, has_word, is_finger_bone, is_generated_shell, is_junk_mesh, mhbone_id
 
 PARENT_VERT_ATTR_NAME = "mhw_parent_vert_idx"
 
@@ -40,6 +40,9 @@ DEFAULT_THICKNESS_MM = {
 
 # Quantization grid: 1 / 0.00005 m = 20000 steps per meter (0.05 mm grid)
 POS_QUANT_SCALE = 20000.0
+
+# A shell vertex never sits further than this from the vertex it was made from (5 mm slider maximum)
+SHELL_MAX_OFFSET_M = 0.0055
 
 HAIR_KEYWORDS = (
     "hair",
@@ -181,11 +184,24 @@ def _is_skin_bone(bone_name):
     return any(k in bone_name.lower() for k in SKIN_BONE_KEYWORDS)
 
 
-def _compute_smooth_welded_normals(me, excluded_mat_indices=None):
+def remove_mesh_object(obj):
+    me = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if me and me.users == 0:
+        bpy.data.meshes.remove(me)
+
+
+def remember_source(shell, source):
+    """Note which mesh a shell was built from, so weight sync can tell when that mesh changed."""
+    shell["mhw_shell_source_mesh"] = source.name
+    shell["mhw_shell_source_verts"] = len(source.data.vertices)
+
+
+def compute_smooth_welded_normals(me, excluded_mat_indices=None, only_faces=None):
     """Compute position-welded smooth vertex normals on a 0.05 mm grid with -0.25 dot guard.
 
     Follows ``outlines-cel-shading.md`` §2 exactly so UV seams never crack and opposing sides
-    of thin double-sided cloth flaps do not cancel out to zero.
+    of thin double-sided cloth flaps do not cancel out to zero. ``only_faces`` limits it to those faces.
     """
     excluded_mat_indices = excluded_mat_indices or set()
     nv = len(me.vertices)
@@ -202,7 +218,7 @@ def _compute_smooth_welded_normals(me, excluded_mat_indices=None):
     ]
 
     for poly in me.polygons:
-        if poly.material_index in excluded_mat_indices:
+        if poly.material_index in excluded_mat_indices or (only_faces is not None and poly.index not in only_faces):
             continue
         area = max(float(poly.area), 1e-8)
         wn = poly.normal * area
@@ -482,12 +498,9 @@ def generate_mhw_outlines(
     }
 
     if meshes is None:
-        meshes = [
-            o for o in bpy.context.scene.objects
-            if o.type == "MESH"
-            and not o.name.startswith("MHW_Outline_")
-            and not o.name.endswith("_InnerLining")
-        ]
+        meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    # Never outline an outline or a lining, also when the caller hands over the whole scene
+    meshes = [o for o in meshes if not is_generated_shell(o.name) and not is_junk_mesh(o.name)]
 
     created_outlines = []
     zone_displacements_mm = defaultdict(list)
@@ -504,10 +517,7 @@ def generate_mhw_outlines(
         out_name = f"MHW_Outline_{obj.name}"
         old_out = bpy.data.objects.get(out_name)
         if old_out is not None:
-            old_me = old_out.data
-            bpy.data.objects.remove(old_out, do_unlink=True)
-            if old_me and old_me.users == 0:
-                bpy.data.meshes.remove(old_me)
+            remove_mesh_object(old_out)
 
         # Create clean working copy so source mesh stays untouched
         dup = obj.copy()
@@ -528,7 +538,7 @@ def generate_mhw_outlines(
         }
 
         # 1. Compute smooth position-welded normals (0.05 mm grid, -0.25 dot guard)
-        smooth_n, pos_keys = _compute_smooth_welded_normals(me, excluded_mat_indices=excluded_mat_indices)
+        smooth_n, pos_keys = compute_smooth_welded_normals(me, excluded_mat_indices=excluded_mat_indices)
 
         # 2. Classify per-vertex zones & average thickness on shared 3D boundary positions
         zones, raw_thick_mm = _classify_vertex_zones(dup, thicknesses_mm, is_face=is_face)
@@ -615,7 +625,7 @@ def generate_mhw_outlines(
             me.attributes.remove(old_pidx)
         pidx_attr = me.attributes.new(name=PARENT_VERT_ATTR_NAME, type="INT", domain="POINT")
         pidx_attr.data.foreach_set("value", surviving_parent_indices)
-        dup["mhw_outline_source_mesh"] = obj.name
+        remember_source(dup, obj)
 
         # Assign single matte dark-ink backface-culled outline material
         part_tag = "Face" if is_face else ("Hair" if _is_hair_name(obj.name) else "Body")
@@ -761,12 +771,18 @@ def sync_outline_weights_from_source(face_obj, outline_obj, max_weights=8):
                     wdict[nm] = float(g.weight)
         src_weights.append(_normalize_weights(wdict, max_weights=max_weights))
 
-    # Check exact parent-vertex-index map
-    pidx_attr = ol_me.attributes.get(PARENT_VERT_ATTR_NAME)
+    # The exact map only counts while the source still has the vertices it had when the shell was built,
+    # and every vertex still sits next to its parent (an edit can keep the count but change the order).
     parent_indices = None
-    if pidx_attr is not None and pidx_attr.domain == "POINT" and len(pidx_attr.data) == n_ol:
+    pidx_attr = ol_me.attributes.get(PARENT_VERT_ATTR_NAME)
+    built_with = outline_obj.get("mhw_shell_source_verts", n_src)
+    if pidx_attr is not None and pidx_attr.domain == "POINT" and len(pidx_attr.data) == n_ol and built_with == n_src:
         vals = [int(item.value) for item in pidx_attr.data]
-        if all(0 <= idx < n_src for idx in vals):
+        to_src = face_obj.matrix_world.inverted() @ outline_obj.matrix_world
+        if all(0 <= idx < n_src for idx in vals) and all(
+            (to_src @ ov.co - src_me.vertices[idx].co).length < SHELL_MAX_OFFSET_M
+            for ov, idx in zip(ol_me.vertices, vals)
+        ):
             parent_indices = vals
 
     target_weights = []
@@ -864,20 +880,26 @@ def sync_outline_weights_from_source(face_obj, outline_obj, max_weights=8):
     }
 
 
-def sync_all_face_outline_weights(context=None, max_weights=8):
-    """Auto-discover face outline shells and sync weights from their parent face meshes."""
+def sync_all_shell_weights(context=None, max_weights=8, only_faces=False):
+    """Copy the weights of every source mesh onto its outline shell and lining.
+
+    Run it after any weight change (face bones, limb retarget, cloth chains): a shell that keeps old
+    weights slides through its cloth as soon as it moves.
+    """
     if context is None:
         context = bpy.context
     results = []
-    for ol_obj in list(context.scene.objects):
-        if ol_obj.type != "MESH" or not ol_obj.name.startswith("MHW_Outline_"):
+    for shell in list(context.scene.objects):
+        if shell.type != "MESH" or not is_generated_shell(shell.name):
             continue
-        low = ol_obj.name.lower()
-        if "face" not in low and "head" not in low:
+        guess = re.sub(r"\.\d{3}$", "", shell.name)
+        guess = guess[len(OUTLINE_PREFIX):] if guess.startswith(OUTLINE_PREFIX) else guess[:-len(LINING_SUFFIX)]
+        src_name = shell.get("mhw_shell_source_mesh") or shell.get("mhw_outline_source_mesh") or guess
+        src = bpy.data.objects.get(src_name)
+        if src is None or src.type != "MESH":
+            print(f"[MHW Outlines] {shell.name}: source mesh '{src_name}' not found, weights not synced")
             continue
-        src_name = ol_obj.get("mhw_outline_source_mesh") or ol_obj.name[len("MHW_Outline_"):]
-        src_obj = bpy.data.objects.get(src_name)
-        if src_obj is None or src_obj.type != "MESH":
+        if only_faces and not has_word(src.name, ("face", "head")):
             continue
-        results.append(sync_outline_weights_from_source(src_obj, ol_obj, max_weights=max_weights))
+        results.append(sync_outline_weights_from_source(src, shell, max_weights=max_weights))
     return results
