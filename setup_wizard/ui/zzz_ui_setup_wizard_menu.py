@@ -75,6 +75,9 @@ class ZZZ_PT_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):
                 row_by.label(text="Made by Kythera")
         props = context.scene.character_rigger_props
         settings_col.prop(props, "disable_rigging", text="Disable Rigging")
+        mhw_props = getattr(context.scene, "mhw_mode_props", None)
+        if mhw_props is not None:
+            settings_col.prop(mhw_props, "enable_mhw_mode", text="MHW: Iceborne Mode", icon="MOD_ARMATURE")
 
 
 class ZZZ_PT_Basic_Setup_Wizard_UI_Layout(Panel, ZenlessZoneZeroUIRenderChecker):

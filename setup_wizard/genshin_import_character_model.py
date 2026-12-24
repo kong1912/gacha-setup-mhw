@@ -2326,7 +2326,8 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
 
                 # ZZZ eye shadow mesh detection disabled
 
-                if obj and not is_rigging_disabled(bpy.context) and self.game_type in (
+                from setup_wizard.mhw_integration import is_mhw_mode_enabled
+                if obj and not is_rigging_disabled(bpy.context) and not is_mhw_mode_enabled(bpy.context) and self.game_type in (
                     GameType.GENSHIN_IMPACT.name,
                     GameType.HONKAI_STAR_RAIL.name,
                     GameType.ZENLESS_ZONE_ZERO.name,
@@ -2334,9 +2335,10 @@ class GI_OT_GenshinImportModel(Operator, ImportHelper, CustomOperatorProperties)
                 ):
                     reorient_armature_bones(obj)
 
-            for object in bpy.data.objects:
-                if object.type == "MESH" and not object.data.uv_layers.get("UV1"):
-                    object.data.uv_layers.new(name="UV1")
+            if not is_mhw_mode_enabled(bpy.context):
+                for object in bpy.data.objects:
+                    if object.type == "MESH" and not object.data.uv_layers.get("UV1"):
+                        object.data.uv_layers.new(name="UV1")
 
             for object in bpy.data.objects:
                 if "EffectMesh" in object.name or "EyeStar" in object.name or "eyestar" in object.name.lower():
@@ -2541,9 +2543,11 @@ class GI_OT_DeleteEmpties(Operator, CustomOperatorProperties):
                     if _is_bangboo_character(context, obj):
                         preserve_face_markers(obj)
 
-                for object in bpy.data.objects:
-                    if object.type == "MESH" and not object.data.uv_layers.get("UV1"):
-                        object.data.uv_layers.new(name="UV1")
+                from setup_wizard.mhw_integration import is_mhw_mode_enabled
+                if not is_mhw_mode_enabled(context):
+                    for object in bpy.data.objects:
+                        if object.type == "MESH" and not object.data.uv_layers.get("UV1"):
+                            object.data.uv_layers.new(name="UV1")
 
                 for object in bpy.data.objects:
                     if object.type == "MESH" and (

@@ -1,12 +1,12 @@
 import os
 
 bl_info = {
-    "name": "Gacha Setup",
-    "author": "Mken, OctavoPE, Enthralpy, Zutomi",
+    "name": "Gacha Setup (MHW: Iceborne Fork)",
+    "author": "Mken, OctavoPE, Enthralpy, Zutomi (MHW Fork)",
     "version": (3, 9, 5),
     "blender": (4, 1, 0),
     "location": "3D View > Sidebar > Gacha Setup",
-    "description": "An addon to streamline the character model setup process for Gacha games in Blender 4.1+",
+    "description": "Gacha character setup for Blender 4.1+ with toggleable MHW: Iceborne (.mod3) workflow mode",
     "warning": "",
     "doc_url": "https://gacha-setup.pages.dev/",
     "support": "COMMUNITY",
@@ -613,6 +613,8 @@ else:
         register_nte_properties()
         register_hna_properties()
         register_sp_properties()
+        from setup_wizard import mhw_integration
+        mhw_integration.register()
         setup_wizard.services.isolation.register()
         bpy.app.handlers.render_init[:] = [
             h for h in bpy.app.handlers.render_init
@@ -655,6 +657,8 @@ else:
         unregister_nte_properties()
         unregister_hna_properties()
         unregister_sp_properties()
+        from setup_wizard import mhw_integration
+        mhw_integration.unregister()
         unregister_hi3_properties()
         addon_icon_manager.unregister_icons()
         if gacha_rig_ui_load_post_handler in bpy.app.handlers.load_post:
