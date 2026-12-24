@@ -59,6 +59,18 @@ def _ensure_object_mode() -> None:
 
 def _is_junk_mesh_name(name: str) -> bool:
     nl = name.lower()
+    # Strictly protect our own generated MHW inverted-hull outline shells
+    if nl.startswith("mhw_outline_"):
+        return False
+    base = re.sub(r"\.\d{3}$", "", nl)
+    if (
+        base == "outline"
+        or base.endswith("_outline")
+        or base.endswith("outline")
+        or base.endswith("_ol")
+        or re.search(r"(?:^|[_\s.-])outline(?:$|[_\s.\d])", base)
+    ):
+        return True
     return any(re.search(pat, nl) for pat in JUNK_MESH_PATTERNS)
 
 

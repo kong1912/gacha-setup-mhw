@@ -154,6 +154,18 @@ def import_zzz_for_mhw(filepath, context=None, clear_scene_first=False):
 
 def _is_junk_mesh(obj, delete_weapons_and_pets=True):
     low = obj.name.lower()
+    # Strictly protect our own generated MHW inverted-hull outline shells
+    if low.startswith("mhw_outline_"):
+        return False
+    base = re.sub(r"\.\d{3}$", "", low)
+    if (
+        base == "outline"
+        or base.endswith("_outline")
+        or base.endswith("outline")
+        or base.endswith("_ol")
+        or re.search(r"(?:^|[_\s.-])outline(?:$|[_\s.\d])", base)
+    ):
+        return True
     if any(kw in low for kw in STENCIL_MESH_KEYWORDS):
         return True
     if re.search(r"(?:^|[_.\s])fx(?:$|[_.\s\d])", low):
@@ -164,7 +176,7 @@ def _is_junk_mesh(obj, delete_weapons_and_pets=True):
     return False
 
 
-def prune_unused_bones(armature, meshes, extra_prefixes=("bn_weapon", "bn_katana", "bn_scabbard", "bn_pet")):
+def prune_unused_bones(armature, meshes, extra_prefixes=("bn_weapon", "bn_katana", "bn_scabbard", "bn_pet", "bn_outline")):
     """Remove unweighted weapon/pet/duplicate (.001) bones while keeping all ancestors of weighted bones."""
     if armature is None or armature.type != "ARMATURE":
         return []
