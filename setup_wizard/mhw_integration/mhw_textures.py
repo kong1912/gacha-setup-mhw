@@ -11,335 +11,13 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import PurePosixPath
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import bpy
 import numpy as np
 
-# Import upstream gacha-setup ZZZ material JSON parser when available,
-# with a clean drop-in fallback for standalone unit testing.
-try:
-    from ..utils.zzz_material_json import load_zzz_material_jsons, texture_environments
-except Exception:
-    try:
-        from setup_wizard.utils.zzz_material_json import (
-            load_zzz_material_jsons,
-            texture_environments,
-        )
-    except Exception:
-        load_zzz_material_jsons = None
-        texture_environments = None
-
-
-# ---------------------------------------------------------------------------
-# Standalone fallback / extended ZZZ material JSON loader
-# ---------------------------------------------------------------------------
-
-def _is_unity_mat_dict(obj: Any) -> bool:
-    return isinstance(obj, dict) and (
-        "m_SavedProperties" in obj
-        or any(k in obj for k in ("floats", "colors", "textures", "keywords"))
-    )
-
-
-def _fallback_load_zzz_material_jsons(folder: str) -> Dict[str, dict]:
-    """Standalone equivalent of ``setup_wizard.utils.zzz_material_json.load_zzz_material_jsons``."""
-    mat_jsons: Dict[str, dict] = {}
-    if not folder or not os.path.isdir(folder):
-        return mat_jsons
-
-    ordered_dirs: List[str] = []
-    try:
-        for entry in sorted(os.listdir(folder), key=str.casefold):
-            full = os.path.join(folder, entry)
-            if os.path.isdir(full) and entry.lower() in ("materials", "material"):
-                ordered_dirs.append(full)
-    except OSError:
-        pass
-    ordered_dirs.append(folder)
-
-    seen_files = set()
-
-    def _scan_dir(d: str) -> None:
-        try:
-            entries = sorted(os.listdir(d), key=str.casefold)
-        except OSError:
-            return
-        for jf in entries:
-            if not jf.lower().endswith(".json") or jf.startswith("."):
-                continue
-            jpath = os.path.normcase(os.path.abspath(os.path.join(d, jf)))
-            if jpath in seen_files or not os.path.isfile(jpath):
-                continue
-            seen_files.add(jpath)
-            try:
-                with open(jpath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-
-            if _is_unity_mat_dict(data):
-                stem = os.path.splitext(jf)[0].lower()
-                mat_jsons.setdefault(stem, data)
-                m_name = (data.get("m_Name") or data.get("name") or "").strip().lower()
-                if m_name:
-                    mat_jsons.setdefault(m_name, data)
-            elif isinstance(data, list):
-                for entry in data:
-                    if _is_unity_mat_dict(entry):
-                        m_name = (entry.get("m_Name") or entry.get("name") or "").strip().lower()
-                        if m_name:
-                            mat_jsons.setdefault(m_name, entry)
-
-    for d in ordered_dirs:
-        _scan_dir(d)
-    if not mat_jsons:
-        for root, dirs, _ in os.walk(folder):
-            dirs[:] = [x for x in dirs if x != "__MACOSX" and not x.startswith(".")]
-            _scan_dir(root)
-    return mat_jsons
-
-
-def _fallback_texture_environments(data: dict) -> Optional[dict]:
-    if not isinstance(data, dict):
-        return None
-    saved = data.get("m_SavedProperties")
-    raw = saved.get("m_TexEnvs") if isinstance(saved, dict) else None
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, list):
-        return {
-            entry.get("Key", entry.get("first")): entry.get("Value", entry.get("second"))
-            for entry in raw
-            if isinstance(entry, dict) and entry.get("Key", entry.get("first"))
-        }
-    if isinstance(data.get("textures"), list):
-        slots = {}
-        for entry in data["textures"]:
-            if not isinstance(entry, dict) or not entry.get("slot"):
-                continue
-            filename = entry.get("file") or entry.get("name") or ""
-            if not isinstance(filename, str):
-                filename = ""
-            name = PurePosixPath(filename.replace("\\", "/")).stem
-            empty = entry.get("empty", not bool(filename))
-            slots[entry["slot"]] = {"m_Texture": {"IsNull": bool(empty), "Name": name}}
-        return slots
-    return None
-
-
-def _load_dispenser_combined_jsons(folder: str) -> Dict[str, dict]:
-    """Parse Dispenser ``*.materials.json`` files with top-level ``{"Materials": [...]}`` schema."""
-    combined: Dict[str, dict] = {}
-    if not folder or not os.path.isdir(folder):
-        return combined
-
-    for root, dirs, files in os.walk(folder):
-        dirs[:] = [x for x in dirs if x != "__MACOSX" and not x.startswith(".")]
-        for fn in sorted(files, key=str.casefold):
-            if not fn.lower().endswith(".materials.json"):
-                continue
-            jpath = os.path.join(root, fn)
-            try:
-                with open(jpath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-            mats = data.get("Materials") if isinstance(data, dict) else None
-            if not isinstance(mats, list):
-                continue
-            for entry in mats:
-                if not isinstance(entry, dict):
-                    continue
-                m_name = (entry.get("Material") or "").strip()
-                if not m_name:
-                    continue
-                # Convert to Unity-like normalized dict
-                tex_envs = {}
-                for slot, fname in (entry.get("Textures") or {}).items():
-                    if not isinstance(fname, str) or not fname:
-                        continue
-                    slot_key = slot if slot.startswith("_") else f"_{slot}"
-                    stem = PurePosixPath(fname.replace("\\", "/")).stem
-                    tex_envs[slot_key] = {"m_Texture": {"IsNull": False, "Name": stem}}
-                params = entry.get("Params") or {}
-                floats = {}
-                for k in ("Cull", "SrcBlend", "DstBlend", "AlphaClip", "DoubleSided", "RenderType"):
-                    if k in params and isinstance(params[k], (int, float)):
-                        floats[f"_{k}"] = float(params[k])
-                # Dispenser Params omits _SrcBlend/_DstBlend on opaque materials; infer from RenderType
-                if "_SrcBlend" not in floats and "_RenderType" in floats:
-                    if int(floats["_RenderType"]) == 0:
-                        floats["_SrcBlend"] = 1.0
-                        floats["_DstBlend"] = 0.0
-                norm = {
-                    "m_Name": m_name,
-                    "m_SavedProperties": {"m_TexEnvs": tex_envs, "m_Floats": floats},
-                    "Textures": entry.get("Textures") or {},
-                    "Parameters": params,
-                }
-                combined.setdefault(m_name.lower(), norm)
-    return combined
-
-
-def _extract_floats(mat_data: dict) -> Dict[str, float]:
-    out: Dict[str, float] = {}
-    saved = mat_data.get("m_SavedProperties") if isinstance(mat_data, dict) else None
-    raw = saved.get("m_Floats") if isinstance(saved, dict) else None
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if isinstance(v, (int, float)):
-                out[k] = float(v)
-    elif isinstance(raw, list):
-        for entry in raw:
-            if not isinstance(entry, dict):
-                continue
-            k = entry.get("Key", entry.get("first"))
-            v = entry.get("Value", entry.get("second"))
-            if k and isinstance(v, (int, float)):
-                out[str(k)] = float(v)
-    # Fallback to compact 'floats' or Dispenser 'Parameters'
-    for alt_key in ("floats", "Parameters"):
-        alt = mat_data.get(alt_key) if isinstance(mat_data, dict) else None
-        if isinstance(alt, dict):
-            for k, v in alt.items():
-                if isinstance(v, (int, float)):
-                    key = k if k.startswith("_") else f"_{k}"
-                    out.setdefault(key, float(v))
-    return out
-
-
-def _index_texture_files(source_dir: str) -> Dict[str, str]:
-    """Case-insensitive stem -> absolute path index for PNG/TGA/DDS files under ``source_dir``."""
-    idx: Dict[str, str] = {}
-    if not source_dir or not os.path.isdir(source_dir):
-        return idx
-    exts = {".png", ".tga", ".dds"}
-    for root, dirs, files in os.walk(source_dir):
-        dirs[:] = [x for x in dirs if x != "__MACOSX" and not x.startswith(".")]
-        for fn in sorted(files, key=str.casefold):
-            ext = os.path.splitext(fn)[1].lower()
-            if ext not in exts:
-                continue
-            stem = os.path.splitext(fn)[0].lower()
-            full = os.path.abspath(os.path.join(root, fn))
-            # Prefer PNG over other formats if duplicate stems exist
-            if stem not in idx or ext == ".png":
-                idx[stem] = full
-    return idx
-
-
-def load_material_metadata(source_dir: str) -> Dict[str, Dict[str, Any]]:
-    """Load and normalize ZZZ material metadata from both HJT and Dispenser folder layouts.
-
-    Uses ``setup_wizard.utils.zzz_material_json`` when available, augmented with
-    Dispenser ``*.materials.json`` combined-dict support and disk texture resolution.
-    """
-    loader = load_zzz_material_jsons or _fallback_load_zzz_material_jsons
-    tex_env_fn = texture_environments or _fallback_texture_environments
-
-    raw_jsons = dict(loader(source_dir))
-    # Augment with Dispenser combined *.materials.json for any missing materials
-    for key, val in _load_dispenser_combined_jsons(source_dir).items():
-        raw_jsons.setdefault(key, val)
-
-    tex_index = _index_texture_files(source_dir)
-
-    # Deduplicate aliases (e.g. filename stem vs m_Name) by canonical material name
-    by_canonical: Dict[str, Dict[str, Any]] = {}
-    for key, data in raw_jsons.items():
-        mat_name = (data.get("m_Name") or data.get("Name") or data.get("name") or key).strip()
-        canon = mat_name.lower()
-        if canon in by_canonical:
-            continue
-
-        slots = tex_env_fn(data) or {}
-        resolved: Dict[str, Any] = {
-            "main_d": None,
-            "light_n": None,
-            "mask_m": None,
-            "mask_a": None,
-            "eye_e": None,
-            "face_lightmap": None,
-            "matcaps": [],
-            "raw_slots": {},
-        }
-
-        def _resolve_tex_name(raw_name: str) -> Optional[str]:
-            if not raw_name:
-                return None
-            stem = PurePosixPath(raw_name.replace("\\", "/")).stem.lower()
-            return tex_index.get(stem)
-
-        for slot_name, slot_val in slots.items():
-            ref = slot_val.get("m_Texture") if isinstance(slot_val, dict) else None
-            if not isinstance(ref, dict) or ref.get("IsNull") is True:
-                continue
-            tname = (ref.get("Name") or "").strip()
-            if not tname:
-                continue
-            fpath = _resolve_tex_name(tname)
-            resolved["raw_slots"][slot_name] = {"name": tname, "path": fpath}
-            sl = slot_name.lower()
-            tl = tname.lower()
-            if sl in ("_maintex", "maintex"):
-                resolved["main_d"] = fpath
-            elif sl in ("_lighttex", "lighttex", "_bumpmap", "bumpmap"):
-                if "face_lightmap" in tl or "facelightmap" in tl:
-                    resolved["face_lightmap"] = fpath
-                else:
-                    resolved["light_n"] = fpath
-            elif sl in ("_otherdatatex", "otherdatatex"):
-                resolved["mask_m"] = fpath
-            elif sl in ("_otherdatatex2", "otherdatatex2"):
-                resolved["mask_a"] = fpath
-            elif sl in ("_eyecolormap", "eyecolormap"):
-                resolved["eye_e"] = fpath
-            elif "matcap" in sl:
-                resolved["matcaps"].append({"slot": slot_name, "name": tname, "path": fpath})
-
-        floats = _extract_floats(data)
-        cull = floats.get("_Cull", 2.0)
-        src_blend = floats.get("_SrcBlend", 1.0)
-        dst_blend = floats.get("_DstBlend", 0.0)
-        alpha_clip = floats.get("_AlphaClip", 0.0)
-        double_sided = (int(round(cull)) == 0) or (int(round(floats.get("_DoubleSided", 0.0))) == 1)
-        is_opaque_shader = (
-            int(round(src_blend)) == 1
-            and int(round(dst_blend)) == 0
-            and int(round(alpha_clip)) == 0
-        )
-
-        nl = mat_name.lower()
-        is_hair = any(k in nl for k in ("hair", "bang", "fur")) and "hairpin" not in nl
-        is_eye = ("eye" in nl) and ("eyebrow" not in nl) and ("eyelash" not in nl)
-        is_face = ("face" in nl) or ("eyebrow" in nl) or ("lash" in nl)
-        is_weapon = any(k in nl for k in ("weapon", "katana", "pet", "sword"))
-        has_socks_matcap = any(
-            any(k in (mc["name"] or "").lower() for k in ("socks", "stocking", "tights"))
-            for mc in resolved["matcaps"]
-        )
-
-        by_canonical[canon] = {
-            "material_name": mat_name,
-            "textures": resolved,
-            "floats": {
-                "_Cull": cull,
-                "_SrcBlend": src_blend,
-                "_DstBlend": dst_blend,
-                "_AlphaClip": alpha_clip,
-            },
-            "is_opaque_shader": is_opaque_shader,
-            "is_double_sided": double_sided,
-            "is_hair_material": is_hair,
-            "is_eye_material": is_eye,
-            "is_face_material": is_face,
-            "is_weapon_material": is_weapon,
-            "has_socks_matcap": has_socks_matcap,
-        }
-
-    return by_canonical
+from .mhw_materials import BLEND, CUT, canonical_material_name, load_material_metadata
 
 
 # ---------------------------------------------------------------------------
@@ -389,69 +67,162 @@ def _save_image_rgba_u8(arr_u8: np.ndarray, out_path: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Matcap tights: find the exact texture area instead of touching every dark pixel
+# ---------------------------------------------------------------------------
+
+LINING_PALETTE_IMAGE = "MHW_Cloth_InnerLining_BML"
+
+LEG_BONE_KEYWORDS = ("thigh", "calf", "knee")
+
+
+def _mesh_islands(me, weld: bool = True) -> Dict[int, List[int]]:
+    """Polygon indices per connected piece. ``weld`` joins pieces across UV seams (same position)."""
+    parent = list(range(len(me.vertices)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen: Dict[tuple, int] = {}
+    for v in me.vertices if weld else ():
+        key = tuple(round(c * 20000) for c in v.co)
+        parent[find(v.index)] = find(seen.setdefault(key, v.index))
+    for p in me.polygons:
+        for vi in p.vertices[1:]:
+            parent[find(vi)] = find(p.vertices[0])
+    out: Dict[int, List[int]] = {}
+    for p in me.polygons:
+        out.setdefault(find(p.vertices[0]), []).append(p.index)
+    return out
+
+
+def _raster_uv(me, poly_indices, w: int, h: int, pad: int = 6) -> np.ndarray:
+    """Boolean ``(H, W)`` mask of the texels these polygons use (rows bottom-up like Blender pixels)."""
+    mask = np.zeros((h, w), bool)
+    uv = me.uv_layers[0].data
+    for pi in poly_indices:
+        loops = me.polygons[pi].loop_indices
+        pts = np.array([uv[li].uv[:] for li in loops], dtype=np.float64)
+        pts -= np.floor(pts.mean(axis=0))
+        pts *= (w, h)
+        for k in range(1, len(pts) - 1):
+            a, b, c = pts[0], pts[k], pts[k + 1]
+            x0, y0 = np.floor(np.minimum(np.minimum(a, b), c)).astype(int)
+            x1, y1 = np.ceil(np.maximum(np.maximum(a, b), c)).astype(int)
+            den = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            if abs(den) < 1e-9:
+                continue
+            gy, gx = np.mgrid[y0:y1 + 1, x0:x1 + 1]
+            px, py = gx + 0.5, gy + 0.5
+            u = ((px - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (py - a[1])) / den
+            v = ((b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1])) / den
+            hit = (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+            mask[gy[hit] % h, gx[hit] % w] = True
+    for _ in range(pad):  # bleed into the gutter so mipmaps do not pull the old black back in
+        grown = mask.copy()
+        grown[1:] |= mask[:-1]
+        grown[:-1] |= mask[1:]
+        grown[:, 1:] |= mask[:, :-1]
+        grown[:, :-1] |= mask[:, 1:]
+        mask = grown
+    return mask
+
+
+def find_tights_masks(meshes, materials: Dict[str, Dict[str, Any]], max_luma: float = 8.0) -> Dict[str, np.ndarray]:
+    """``{albedo path: mask}`` of near-black leg pieces whose material relies on a socks/tights matcap."""
+    masks: Dict[str, np.ndarray] = {}
+    for obj in meshes or []:
+        if obj.type != "MESH" or not obj.data.uv_layers or obj.name.startswith("MHW_Outline_"):
+            continue
+        me = obj.data
+        slot_path = {}
+        for i, m in enumerate(me.materials):
+            info = materials.get(canonical_material_name(m.name)) if m else None
+            path = info["textures"].get("main_d") if info and info["has_socks_matcap"] else None
+            if path and os.path.isfile(path):
+                slot_path[i] = path
+        if not slot_path:
+            continue
+        leg = {g.index for g in obj.vertex_groups if any(k in g.name.lower() for k in LEG_BONE_KEYWORDS)}
+        images = {p: _load_image_rgba_u8(p) for p in set(slot_path.values())}
+        uv = me.uv_layers[0].data
+        found = []
+        for polys in _mesh_islands(me).values():
+            polys = [pi for pi in polys if me.polygons[pi].material_index in slot_path]
+            if not polys:
+                continue
+            verts = {vi for pi in polys for vi in me.polygons[pi].vertices}
+            leg_w = sum(g.weight for vi in verts for g in me.vertices[vi].groups if g.group in leg)
+            if leg_w < 0.4 * len(verts):
+                continue
+            path = slot_path[me.polygons[polys[0]].material_index]
+            arr, w, h = images[path]
+            luma = []
+            for pi in polys:
+                c = np.mean([uv[li].uv[:] for li in me.polygons[pi].loop_indices], axis=0) % 1.0
+                luma.append(float(arr[int(c[1] * h) % h, int(c[0] * w) % w, :3] @ np.array([0.2126, 0.7152, 0.0722])))
+            if np.median(luma) > max_luma:
+                continue
+            found.append((sum(me.polygons[pi].area for pi in polys), path, polys, w, h))
+        # Straps and buckles on the leg can be black on purpose: only the big pieces are tights
+        biggest = max((f[0] for f in found), default=0.0)
+        for area, path, polys, w, h in found:
+            if area >= 0.2 * biggest:
+                m = _raster_uv(me, polys, w, h)
+                masks[path] = masks[path] | m if path in masks else m
+    return masks
+
+
+# ---------------------------------------------------------------------------
 # MHW Texture Conversion Primitives
 # ---------------------------------------------------------------------------
 
 def convert_albedo_to_bml(
     src_path: str,
     out_path: str,
-    flatten_alpha: bool = True,
-    lift_dark_tights: bool = True,
-    has_socks_matcap: bool = False,
-    dark_luma_threshold: float = 15.0,
+    alpha_mode: str = "opaque",
+    alpha_cutoff: float = 0.5,
+    tights_mask: Optional[np.ndarray] = None,
     lift_target_luma: float = 30.0,
+    lift_knee_luma: float = 90.0,
     mmd_atlas_override_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Convert ZZZ ``_D`` albedo PNG to MHW-ready ``*_BML.png`` (sRGB BC7 target).
+    """Convert a game colour picture to MHW-ready ``*_BML.png`` (sRGB BC7 target).
 
-    - When ``mmd_atlas_override_path`` is supplied and exists, uses it as a zero-bake
-      atlas drop-in (e.g. Official MMD ``tex/髮.png`` for shaded tights + opaque bangs).
-    - Flattens soft-alpha shader masks (``1..249``) to opaque ``255`` when ``flatten_alpha=True``
-      so MHW never renders stippled screen-door dither on opaque hair/cloth.
-    - Lifts MatCap-dependent near-pitch-black tights (``luma < dark_luma_threshold``)
-      via a smooth shadow-lift curve so legs remain legible in MHW without MatCap shaders.
+    - ``mmd_atlas_override_path``: optional official MMD atlas used instead of ``src_path``.
+    - ``alpha_mode``: ``opaque`` (alpha 255, no dither), ``cut`` (alpha-clipped lace / cards, hard cut
+      at the material's own cutoff), ``keep`` / ``soft`` (alpha untouched: eyes / see-through cloth).
+    - ``tights_mask``: texels of matcap tights (``find_tights_masks``). Only these are brightened, with
+      one straight curve (black -> ``lift_target_luma``, unchanged from ``lift_knee_luma`` up), so darker
+      paint always stays darker than lighter paint.
     """
-    used_override = False
-    active_src = src_path
-    if mmd_atlas_override_path and os.path.isfile(mmd_atlas_override_path):
-        active_src = mmd_atlas_override_path
-        used_override = True
+    used_override = bool(mmd_atlas_override_path and os.path.isfile(mmd_atlas_override_path))
+    active_src = mmd_atlas_override_path if used_override else src_path
 
     arr, w, h = _load_image_rgba_u8(active_src)
-    orig_alpha = arr[:, :, 3].copy()
-    soft_alpha_px = int(np.sum((orig_alpha > 0) & (orig_alpha < 250)))
-    zero_alpha_px = int(np.sum(orig_alpha == 0))
+    alpha = arr[:, :, 3]
+    soft_alpha_px = int(np.sum((alpha > 0) & (alpha < 250)))
+    zero_alpha_px = int(np.sum(alpha == 0))
+    out = arr.copy()
 
-    rgb_f = arr[:, :, :3].astype(np.float32)
-    luma_before = 0.2126 * rgb_f[:, :, 0] + 0.7152 * rgb_f[:, :, 1] + 0.0722 * rgb_f[:, :, 2]
-
-    # Detect & lift pitch-black MatCap-dependent tights (skip when using already-shaded MMD override)
     lifted_px = 0
-    dark_luma_before = None
-    dark_luma_after = None
-    if lift_dark_tights and not used_override:
-        dark_mask = (luma_before < dark_luma_threshold) & (orig_alpha >= 250)
-        dark_share = float(dark_mask.mean())
-        # Trigger if material declares socks MatCap OR significant near-pitch-black opaque area (>1.5%)
-        if has_socks_matcap or dark_share >= 0.015:
-            lifted_px = int(dark_mask.sum())
-            if lifted_px > 0:
-                dark_luma_before = float(luma_before[dark_mask].mean())
-                # Smooth shadow-lift curve: strongest lift near black (0), tapering smoothly to 0 at threshold
-                t = np.clip((dark_luma_threshold - luma_before) / max(1.0, dark_luma_threshold), 0.0, 1.0)
-                smooth = t * t * (3.0 - 2.0 * t)
-                boost = smooth * max(0.0, lift_target_luma - dark_luma_before)
-                for ch in range(3):
-                    rgb_f[:, :, ch] = np.where(dark_mask, np.clip(rgb_f[:, :, ch] + boost, 0.0, 255.0), rgb_f[:, :, ch])
-                luma_after = 0.2126 * rgb_f[:, :, 0] + 0.7152 * rgb_f[:, :, 1] + 0.0722 * rgb_f[:, :, 2]
-                dark_luma_after = float(luma_after[dark_mask].mean())
+    luma_before = luma_after = None
+    if tights_mask is not None and not used_override and tights_mask.shape == (h, w):
+        weights = np.array([0.2126, 0.7152, 0.0722], np.float32)
+        rgb = arr[tights_mask][:, :3].astype(np.float32)
+        luma = rgb @ weights
+        boost = np.maximum(0.0, lift_target_luma * (1.0 - luma / lift_knee_luma))
+        lifted = np.clip(rgb + boost[:, None], 0, 255)
+        out[tights_mask, :3] = np.rint(lifted).astype(np.uint8)
+        lifted_px = int((boost > 0).sum())
+        luma_before, luma_after = round(float(luma.mean()), 2), round(float((lifted @ weights).mean()), 2)
 
-    out = np.empty_like(arr)
-    out[:, :, :3] = np.clip(np.rint(rgb_f), 0, 255).astype(np.uint8)
-    if flatten_alpha:
+    if alpha_mode == "opaque":
         out[:, :, 3] = 255
-    else:
-        out[:, :, 3] = orig_alpha
+    elif alpha_mode == "cut":
+        out[:, :, 3] = np.where(alpha >= alpha_cutoff * 255.0, 255, 0).astype(np.uint8)
 
     _save_image_rgba_u8(out, out_path)
 
@@ -461,28 +232,39 @@ def convert_albedo_to_bml(
         "width": w,
         "height": h,
         "used_mmd_override": used_override,
-        "alpha_flattened": bool(flatten_alpha),
+        "alpha_mode": alpha_mode,
         "soft_alpha_px_before": soft_alpha_px,
         "zero_alpha_px_before": zero_alpha_px,
         "alpha_min_after": int(out[:, :, 3].min()),
-        "dark_tights_lifted_px": lifted_px,
-        "dark_region_luma_before": round(dark_luma_before, 2) if dark_luma_before is not None else None,
-        "dark_region_luma_after": round(dark_luma_after, 2) if dark_luma_after is not None else None,
+        "tights_lifted_px": lifted_px,
+        "tights_luma_before": luma_before,
+        "tights_luma_after": luma_after,
     }
 
 
-def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str) -> Dict[str, Any]:
-    """Convert ZZZ ``_N`` (OpenGL +Y RG + AO-packed B) to MHW ``*_NM.png`` (DirectX -Y RG, B=0).
+def convert_normal_to_mhw_nm(src_path: str, out_path: str, flip_green: bool = False) -> Dict[str, Any]:
+    """Convert a game normal map to MHW ``*_NM.png`` (R = X, G = Y green-up, B = 0).
+
+    Vanilla MHW normal maps are green-up (curl test on 42 vanilla ``_NM``: 41 green-up), and vanilla
+    ``.mod3`` files store the same tangent/bitangent handedness MHW Model Editor exports. The Unity
+    games are green-up too and stay as they are; the Unreal games (Wuthering Waves, Neverness to
+    Everness, Silver Palace) are green-down and need ``flip_green``.
+
+    Some packs (Punishing: Gray Raven) store X in the alpha channel and leave red white; that is
+    recognised from the picture itself.
 
     In MHWI ``PL_Mt``, ``NormalMap.B`` drives the EFX rim/emissive mask (NOT normal Z),
     and ``_NM`` encodes as 2-channel linear ``BC5_UNORM`` (format 26, ``u32@17 = 0``,
     NEVER ``-srgb``). Zeroing ``B`` protects both intermediate inspection and BC7 fallback.
     """
     arr, w, h = _load_image_rgba_u8(src_path)
+    sample = arr[::max(1, h // 512), ::max(1, w // 512)]
+    red = sample[:, :, 0]
+    x_in_alpha = bool(red.mean() > 240 and red.std() < 3 and sample[:, :, 3].std() > 0.5)
     out = np.empty_like(arr)
-    out[:, :, 0] = arr[:, :, 0]                 # X unchanged
-    out[:, :, 1] = (255 - arr[:, :, 1].astype(np.int16)).astype(np.uint8)  # OpenGL +Y -> DirectX -Y
-    out[:, :, 2] = 0                            # Strip ZZZ AO-packed Blue (MHW PL_Mt EFX mask = 0)
+    out[:, :, 0] = arr[:, :, 3] if x_in_alpha else arr[:, :, 0]
+    out[:, :, 1] = (255 - arr[:, :, 1]) if flip_green else arr[:, :, 1]
+    out[:, :, 2] = 0                            # Games pack Z, shadow or roughness here (MHW PL_Mt EFX mask = 0)
     out[:, :, 3] = 255
 
     _save_image_rgba_u8(out, out_path)
@@ -497,7 +279,8 @@ def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str) -> Dict[str, Any]
         "mean_g_after": round(float(out[:, :, 1].mean()), 2),
         "mean_b_before": round(float(arr[:, :, 2].mean()), 2),
         "mean_b_after": round(float(out[:, :, 2].mean()), 2),
-        "g_flipped_gl_to_dx": True,
+        "g_flipped": bool(flip_green),
+        "x_was_in_alpha": x_in_alpha,
         "b_zeroed": True,
     }
 
@@ -508,68 +291,89 @@ def convert_masks_to_mhw_rmt(
     out_path: str,
     is_hair: bool = False,
     hair_roughness: float = 0.90,
-    default_resolution: int = 512,
+    default_resolution: int = 16,
+    derive_from_mask: bool = False,
 ) -> Dict[str, Any]:
-    """Synthesize MHW linear ``*_RMT.png`` (R=Roughness, G=Metallic, B=1.0/Occlusion, A=255).
+    """Write MHW linear ``*_RMT.png`` (R=roughness, G=metallic, B=translucency, A=255).
 
-    For hair materials, enforces flat matte roughness ``R = round(hair_roughness * 255)``
-    (default ``0.90`` -> ``230/255`` per ``mhw-textures-paint/SKILL.md`` §2) so anime hair
-    never produces harsh specular/moonlight sheen in game.
+    B is **translucency** in MHW, not occlusion, so it stays 0 (vanilla body RMT median B = 0).
+    The games' mask pictures (ZZZ ``_M`` / ``_A``) are cel-shader masks, not PBR maps, so by default every material gets the
+    flat matte RMT used by the toon recipe (hair ``0.90``, everything else ``1.0``).
+    ``derive_from_mask=True`` guesses metal/roughness from ``_M`` and is an experiment only.
     """
-    if mask_m_path and os.path.isfile(mask_m_path):
+    use_mask = bool(derive_from_mask and not is_hair and mask_m_path and os.path.isfile(mask_m_path))
+    if use_mask:
         m_arr, w, h = _load_image_rgba_u8(mask_m_path)
-    else:
-        m_arr = None
-        w = h = default_resolution
-
-    out = np.empty((h, w, 4), dtype=np.uint8)
-
-    if is_hair:
-        r_val = int(np.clip(round(hair_roughness * 255.0), 0, 255))
-        out[:, :, 0] = r_val
-        out[:, :, 1] = 0
-        out[:, :, 2] = 255
-        out[:, :, 3] = 255
-        mode = "hair_matte_0.90"
-    elif m_arr is not None:
-        # ZZZ _M (OtherDataTex): R encodes specular/smoothness region, G encodes metallic intensity
-        m_r = m_arr[:, :, 0].astype(np.float32)
+        rough = np.clip(235.0 - 0.55 * m_arr[:, :, 0].astype(np.float32), 64.0, 235.0)
         m_g = m_arr[:, :, 1].astype(np.float32)
-        # Convert smoothness-like R into balanced MHW roughness [0.25..0.92]
-        rough = np.clip(235.0 - 0.55 * m_r, 64.0, 235.0)
-        # Keep metallic mostly where ZZZ M.G signals metal (> 20)
         metal = np.where(m_g > 20.0, np.clip(m_g * 1.15, 0.0, 255.0), 0.0)
-        out[:, :, 0] = np.rint(rough).astype(np.uint8)
-        out[:, :, 1] = np.rint(metal).astype(np.uint8)
-        out[:, :, 2] = 255
-        out[:, :, 3] = 255
-        mode = "derived_from_zzz_M"
+        mode = "guessed_from_zzz_M"
     else:
-        # Matte fallback (e.g. face/skin without _M map)
-        out[:, :, 0] = 215  # ~0.84 roughness
-        out[:, :, 1] = 0
-        out[:, :, 2] = 255
-        out[:, :, 3] = 255
-        mode = "matte_fallback"
+        w = h = default_resolution
+        rough = np.full((h, w), round((hair_roughness if is_hair else 1.0) * 255.0), np.float32)
+        metal = np.zeros((h, w), np.float32)
+        mode = "hair_matte" if is_hair else "matte"
 
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    out[:, :, 0] = np.rint(np.clip(rough, 0, 255)).astype(np.uint8)
+    out[:, :, 1] = np.rint(metal).astype(np.uint8)
+    out[:, :, 3] = 255
     _save_image_rgba_u8(out, out_path)
 
     return {
-        "source_m": os.path.abspath(mask_m_path) if mask_m_path and os.path.isfile(mask_m_path) else None,
-        "source_a": os.path.abspath(mask_a_path) if mask_a_path and os.path.isfile(mask_a_path) else None,
+        "source_m": os.path.abspath(mask_m_path) if use_mask else None,
         "output": os.path.abspath(out_path),
         "width": w,
         "height": h,
         "mode": mode,
         "mean_r_roughness": round(float(out[:, :, 0].mean()), 2),
         "mean_g_metallic": round(float(out[:, :, 1].mean()), 2),
-        "mean_b_occlusion": round(float(out[:, :, 2].mean()), 2),
+        "mean_b_translucency": 0.0,
     }
 
 
 # ---------------------------------------------------------------------------
 # High-Level Batch Converter + TexConv Manifest Builder
 # ---------------------------------------------------------------------------
+
+def _write_shell_textures(meshes, out_dir: str) -> List[Dict[str, Any]]:
+    """Small textures for the parts this add-on builds itself: outline ink and cloth lining."""
+    names = {m.name.split(".")[0] for o in meshes if o.type == "MESH" for m in o.data.materials if m}
+    entries: List[Dict[str, Any]] = []
+
+    def add(fname, px, role, dxgi, fmt, srgb, notes):
+        _save_image_rgba_u8(px, os.path.join(out_dir, fname))
+        entries.append({
+            "file": fname,
+            "role": role,
+            "tex_format_id": fmt,
+            "dxgi_format": dxgi,
+            "u32_17_srgb": 1,
+            "texconv_args": ["-f", dxgi] + (["-srgb"] if srgb else []) + ["-y"],
+            "notes": notes,
+            "stats": {"width": px.shape[1], "height": px.shape[0]},
+        })
+
+    def flat(rgb, size=16):
+        px = np.empty((size, size, 4), np.uint8)
+        px[...] = (*rgb, 255)
+        return px
+
+    if any(n.startswith("MHW_Out") for n in names):
+        # (48, 48, 56) is the preview ink (0.03, 0.03, 0.04 linear)
+        add("MHW_Outline_BML.png", flat((48, 48, 56)), "albedo_bml", "BC7_UNORM_SRGB", 31, True, "Outline ink.")
+        add("MHW_Outline_RMT.png", flat((250, 0, 0)), "rmt", "BC7_UNORM", 30, False, "Outline: fully matte.")
+    img = bpy.data.images.get(LINING_PALETTE_IMAGE)
+    if img is not None and any(n == "MHW_Cloth_InnerLining" for n in names):
+        w, h = img.size
+        buf = np.empty(w * h * 4, np.float32)
+        img.pixels.foreach_get(buf)
+        px = np.rint(np.clip(buf, 0, 1) * 255).astype(np.uint8).reshape(h, w, 4)
+        add(LINING_PALETTE_IMAGE + ".png", px, "albedo_bml", "BC7_UNORM_SRGB", 31, True,
+            "Cloth lining colours, one flat cell per cloth piece: no mipmaps needed.")
+        add("MHW_Cloth_InnerLining_RMT.png", flat((255, 0, 0)), "rmt", "BC7_UNORM", 30, False, "Lining: fully matte.")
+    return entries
+
 
 def convert_character_textures(
     source_dir: str,
@@ -578,10 +382,23 @@ def convert_character_textures(
     mmd_atlas_override_path: Optional[str] = None,
     skip_weapon_materials: bool = True,
     hair_roughness: float = 0.90,
+    derive_rmt_from_mask: bool = False,
+    meshes=None,
 ) -> Dict[str, Any]:
-    """Convert all ZZZ character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``."""
+    """Convert all character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``.
+
+    ``meshes`` (the prepared scene) limits the work to materials that are still used and tells the
+    tights fix where the legs are. Without it every material converts and tights stay as they are.
+    """
     os.makedirs(out_dir, exist_ok=True)
     materials = load_material_metadata(source_dir)
+    skipped: List[str] = []
+    if meshes:
+        used = {canonical_material_name(m.name) for o in meshes if o.type == "MESH" for m in o.data.materials if m}
+        if used & set(materials):
+            skipped = sorted(v["material_name"] for k, v in materials.items() if k not in used)
+            materials = {k: v for k, v in materials.items() if k in used}
+    tights = find_tights_masks(meshes, materials) if (lift_matcap_tights and meshes) else {}
 
     manifest_entries: List[Dict[str, Any]] = []
     material_reports: Dict[str, Any] = {}
@@ -597,6 +414,7 @@ def convert_character_textures(
         tex = info["textures"]
         mrep: Dict[str, Any] = {
             "material_name": mname,
+            "surface": info["surface"],
             "is_opaque_shader": info["is_opaque_shader"],
             "is_double_sided": info["is_double_sided"],
             "is_hair_material": info["is_hair_material"],
@@ -610,10 +428,12 @@ def convert_character_textures(
             d_stem = os.path.splitext(os.path.basename(d_path))[0]
             # Strip trailing _D if present for cleaner MHW naming
             base_stem = d_stem[:-2] if d_stem.lower().endswith("_d") else d_stem
-            is_eye_soft = info["is_eye_material"]
-            bml_key = f"{base_stem.lower()}_{'eye' if is_eye_soft else 'opaque'}"
+            # Only Zenless paints soft iris highlights into the alpha of a solid eye
+            is_eye_soft = info["is_eye_material"] and info["game"] in ("ZENLESS_ZONE_ZERO", "UNKNOWN")
+            alpha_mode = "keep" if is_eye_soft else {CUT: "cut", BLEND: "soft"}.get(info["surface"], "opaque")
+            bml_key = f"{base_stem.lower()}_{alpha_mode}"
             if bml_key not in converted_bml:
-                suffix = "_Eye_BML.png" if is_eye_soft else "_BML.png"
+                suffix = {"keep": "_Eye_BML.png", "soft": "_Soft_BML.png", "cut": "_Cut_BML.png", "opaque": "_BML.png"}[alpha_mode]
                 bml_out = os.path.join(out_dir, f"{base_stem}{suffix}")
                 # Apply MMD override only to Body Map1 / socks-matcap atlas if provided
                 override = (
@@ -624,9 +444,9 @@ def convert_character_textures(
                 bml_res = convert_albedo_to_bml(
                     src_path=d_path,
                     out_path=bml_out,
-                    flatten_alpha=(not is_eye_soft),
-                    lift_dark_tights=(lift_matcap_tights and not info["is_face_material"] and not is_eye_soft),
-                    has_socks_matcap=info["has_socks_matcap"],
+                    alpha_mode=alpha_mode,
+                    alpha_cutoff=info["floats"]["_Cutoff"],
+                    tights_mask=tights.get(d_path),
                     mmd_atlas_override_path=override,
                 )
                 converted_bml[bml_key] = bml_out
@@ -649,12 +469,36 @@ def convert_character_textures(
                         "dxgi_format": "BC7_UNORM_SRGB",
                         "u32_17_srgb": 1,
                         "texconv_args": ["-f", "BC7_UNORM_SRGB", "-srgb", "-y"],
-                        "notes": "sRGB albedo with flattened opaque alpha (no dither speckles).",
+                        "notes": (
+                            "sRGB albedo, alpha hard-cut at the game's own cutoff; needs a cutout material."
+                            if alpha_mode == "cut" else
+                            "sRGB albedo with its see-through parts kept; needs a blended material."
+                            if alpha_mode == "soft" else "sRGB albedo with opaque alpha (no dither speckles)."
+                        ),
                         "stats": bml_res,
                     })
             mrep["outputs"]["bml"] = converted_bml[bml_key]
+        elif info["base_color"]:
+            # No picture at all: the game paints the part in one plain colour
+            out_path = os.path.join(out_dir, f"{mname}_Flat_BML.png")
+            px = np.full((16, 16, 4), 255, np.uint8)
+            linear = np.clip(info["base_color"][:3], 0.0, 1.0)
+            srgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
+            px[..., :3] = np.rint(srgb * 255.0)
+            _save_image_rgba_u8(px, out_path)
+            manifest_entries.append({
+                "file": os.path.basename(out_path),
+                "role": "albedo_bml",
+                "tex_format_id": 31,
+                "dxgi_format": "BC7_UNORM_SRGB",
+                "u32_17_srgb": 1,
+                "texconv_args": ["-f", "BC7_UNORM_SRGB", "-srgb", "-y"],
+                "notes": "The game has no picture for this part, only this colour.",
+                "stats": {"width": 16, "height": 16, "alpha_mode": "opaque"},
+            })
+            mrep["outputs"]["bml"] = out_path
 
-        # 2. Normal (_N) -> *_NM.png (BC5 linear, G flipped, B zeroed)
+        # 2. Normal (_N) -> *_NM.png (BC5 linear, RG kept, B zeroed)
         n_path = tex.get("light_n")
         if n_path and os.path.isfile(n_path):
             n_stem = os.path.splitext(os.path.basename(n_path))[0]
@@ -662,7 +506,7 @@ def convert_character_textures(
             nm_key = base_stem.lower()
             if nm_key not in converted_nm:
                 nm_out = os.path.join(out_dir, f"{base_stem}_NM.png")
-                nm_res = convert_normal_zzz_to_mhw_nm(n_path, nm_out)
+                nm_res = convert_normal_to_mhw_nm(n_path, nm_out, flip_green=info["normal_green_down"])
                 converted_nm[nm_key] = nm_out
                 manifest_entries.append({
                     "file": os.path.basename(nm_out),
@@ -671,12 +515,12 @@ def convert_character_textures(
                     "dxgi_format": "BC5_UNORM",
                     "u32_17_srgb": 0,
                     "texconv_args": ["-f", "BC5_UNORM", "-y"],
-                    "notes": "Linear tangent-space normal: G flipped (OpenGL +Y -> DirectX -Y), ZZZ AO-packed B zeroed (MHW PL_Mt EFX safety). NEVER pass -srgb.",
+                    "notes": "Linear tangent-space normal, green-up like vanilla MHW, B zeroed (MHW PL_Mt EFX safety). NEVER pass -srgb.",
                     "stats": nm_res,
                 })
             mrep["outputs"]["nm"] = converted_nm[nm_key]
 
-        # 3. RMT (_M/_A -> *_RMT.png; hair gets dedicated 0.90 matte RMT!)
+        # 3. RMT (flat matte; hair gets its own 0.90 one)
         m_path = tex.get("mask_m")
         a_path = tex.get("mask_a")
         if info["is_hair_material"]:
@@ -698,6 +542,7 @@ def convert_character_textures(
                 out_path=rmt_out,
                 is_hair=info["is_hair_material"],
                 hair_roughness=hair_roughness,
+                derive_from_mask=derive_rmt_from_mask,
             )
             converted_rmt[rmt_key] = rmt_out
             manifest_entries.append({
@@ -710,18 +555,23 @@ def convert_character_textures(
                 "notes": (
                     f"Hair RMT forced matte R={round(hair_roughness*255)} ({hair_roughness:.2f} roughness) per mhw-textures-paint."
                     if info["is_hair_material"]
-                    else "Linear RMT (R=roughness, G=metallic, B=1.0). NEVER pass -srgb."
+                    else "Linear RMT (R=roughness, G=metallic, B=translucency=0). NEVER pass -srgb."
                 ),
                 "stats": rmt_res,
             })
         mrep["outputs"]["rmt"] = converted_rmt[rmt_key]
         material_reports[mname] = mrep
 
+    if meshes:
+        manifest_entries.extend(_write_shell_textures(meshes, out_dir))
+
     manifest = {
         "schema_version": 1,
+        "game": next((m["game"] for m in materials.values()), "UNKNOWN"),
         "source_dir": os.path.abspath(source_dir),
         "output_dir": os.path.abspath(out_dir),
         "material_count": len(material_reports),
+        "skipped_unused_materials": skipped,
         "texture_count": len(manifest_entries),
         "texconv_rules": {
             "albedo_bml": "texconv.exe -f BC7_UNORM_SRGB -srgb -y <file>  (MHW .tex fmt=31, u32@17=1)",

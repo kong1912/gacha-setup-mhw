@@ -37,8 +37,8 @@ class MHWModeProperties(PropertyGroup):
     delete_stencils_and_props: BoolProperty(
         name="Delete Stencils & Weapon/PET Props",
         description=(
-            "Hard-delete HairShadow, fx, EffectMesh, EyeStar, and non-character Weapon/PET meshes "
-            "and prune their unweighted bones (instead of merely hiding them)"
+            "Hard-delete hair shadows, face masks, effect meshes and other light or shadow layers, plus weapons and "
+            "pets, and prune their unweighted bones (instead of merely hiding them)"
         ),
         default=True,
     )
@@ -50,36 +50,85 @@ class MHWModeProperties(PropertyGroup):
     )
 
     self_line_double_sided_cloth: BoolProperty(
-        name="Self-Line Double-Sided Cloth (_Cull=0)",
+        name="Line Open Cloth (coat, skirt)",
         description=(
-            "Duplicate open single-sheet cloth panels marked _Cull=0, flip normals, inset +0.5 mm, "
-            "and assign a plain matte inner lining preserving 100% skin weights"
+            "Give coats and skirts that are one sheet thick an inside: only where the back can really be "
+            "seen, in the cloth's own colour, following the same bones"
         ),
         default=True,
     )
 
     generate_realized_outlines: BoolProperty(
-        name="Generate Realized MHW Outlines",
+        name="Build Outlines",
         description=(
-            "Realize ZZZ Outlines / face_outlines Geometry Nodes via Realize Instances "
-            "with face mask + blink exclusion, backface culling ON, and Mod3_Mesh_ShadowFlag = 17"
+            "Build real outline meshes (flipped copy pushed out by the thickness below per surface), "
+            "without eyes, eyelids, nose and mouth, and without shadows"
         ),
         default=True,
     )
 
-    outline_thickness_mm: FloatProperty(
-        name="Outline Thickness (mm)",
-        description="Target inverted-hull outline thickness in millimeters (MHW sweet spot: 1.3-1.9 mm)",
-        default=1.6,
+    outline_thickness_cloth_mm: FloatProperty(
+        name="Cloth Outline (mm)",
+        description="Inverted-hull outline thickness for cloth & garments (MHW calibrated: 1.8-1.9 mm)",
+        default=1.85,
         min=0.2,
         max=5.0,
-        step=10,
+        step=5,
         precision=2,
     )
 
+    outline_thickness_hair_mm: FloatProperty(
+        name="Hair / Headgear Outline (mm)",
+        description="Inverted-hull outline thickness for hair & rigid headgear (MHW calibrated: 1.8-1.9 mm)",
+        default=1.85,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_skin_mm: FloatProperty(
+        name="Skin Outline (mm)",
+        description="Inverted-hull outline thickness for skin limbs, torso & neck (MHW calibrated: 1.5 mm)",
+        default=1.50,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_face_mm: FloatProperty(
+        name="Face / Jawline Outline (mm)",
+        description="Inverted-hull outline thickness for face & jawline contour (MHW calibrated: 1.3 mm)",
+        default=1.30,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_fingers_mm: FloatProperty(
+        name="Fingers Outline (mm)",
+        description="Inverted-hull outline thickness for fingers with bone weight > 0.25 (MHW calibrated: 1.0 mm)",
+        default=1.00,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    defer_face_outline: BoolProperty(
+        name="Defer Face Outline (for CH-04 Face Rig)",
+        description=(
+            "Skip generating MHW_Outline_* on face meshes during 1-click prep so you can rig "
+            "CH-04 / HelmFace anime-face bones first, then generate it or run Sync Outline + Lining Weights"
+        ),
+        default=False,
+    )
+
     lift_matcap_tights: BoolProperty(
-        name="Lift Pitch-Black MatCap Tights",
-        description="Automatically lift near-pitch-black MatCap-dependent tights albedo during MHW texture conversion",
+        name="Brighten Black Tights",
+        description="Brighten pitch-black tights a little (only the leg pieces that use a socks matcap), so the leg shape stays visible",
         default=True,
     )
 

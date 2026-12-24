@@ -23,7 +23,7 @@ class MHW_PT_IcebornePipeline(Panel):
         header_box.prop(props, "enable_mhw_mode", icon="MOD_ARMATURE")
 
         col = layout.column(align=True)
-        col.operator("mhw_gacha.run_zzz_mhw_prep", text="Run MHW ZZZ Prep", icon="PLAY")
+        col.operator("mhw_gacha.run_zzz_mhw_prep", text="Run MHW Prep (any game)", icon="PLAY")
 
         opts = layout.box()
         opts.label(text="MHW Prep Options", icon="PREFERENCES")
@@ -33,7 +33,18 @@ class MHW_PT_IcebornePipeline(Panel):
         opts.prop(props, "self_line_double_sided_cloth")
         opts.prop(props, "generate_realized_outlines")
         if props.generate_realized_outlines:
-            opts.prop(props, "outline_thickness_mm")
+            tbox = opts.box()
+            tbox.label(text="Per-Surface Outline Thickness (mm)", icon="DRIVER_DISTANCE")
+            tbox.prop(props, "outline_thickness_cloth_mm")
+            tbox.prop(props, "outline_thickness_hair_mm")
+            tbox.prop(props, "outline_thickness_skin_mm")
+            tbox.prop(props, "outline_thickness_face_mm")
+            tbox.prop(props, "outline_thickness_fingers_mm")
+            tbox.prop(props, "defer_face_outline")
+            note = tbox.column(align=True)
+            note.scale_y = 0.85
+            note.label(text="If rigging CH-04 anime face bones afterwards,", icon="INFO")
+            note.label(text="run Sync Outline + Lining Weights or defer face outline.")
         opts.prop(props, "lift_matcap_tights")
         opts.prop(props, "skip_miyabi_arm_lower")
         opts.prop(props, "mmd_atlas_override_path")
@@ -43,8 +54,9 @@ class MHW_PT_IcebornePipeline(Panel):
         steps.label(text="Individual MHW Steps", icon="TOOL_SETTINGS")
         scol = steps.column(align=True)
         scol.operator("mhw_gacha.delete_eyeshadow_strips", text="Delete ZZZ Eyeshadow Strips", icon="X")
-        scol.operator("mhw_gacha.self_line_cloth", text="Self-Line Double-Sided Cloth", icon="MOD_SOLIDIFY")
+        scol.operator("mhw_gacha.self_line_cloth", text="Line Open Cloth", icon="MOD_SOLIDIFY")
         scol.operator("mhw_gacha.generate_outlines", text="Generate MHW Outlines", icon="GEOMETRY_NODES")
+        scol.operator("mhw_gacha.sync_face_outline_weights", text="Sync Outline + Lining Weights", icon="GROUP_VERTEX")
         scol.operator("mhw_gacha.convert_textures", text="Convert MHW Textures", icon="TEXTURE")
         scol.operator("mhw_gacha.audit_readiness", text="Run MHW Readiness Audit", icon="CHECKMARK")
 

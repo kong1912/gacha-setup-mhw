@@ -1,0 +1,302 @@
+"""MHW mode checks on a small made-up character (no game files needed).
+
+    blender -b --factory-startup --python-exit-code 1 --python tests/mhw_mode_blender.py
+"""
+import json
+import math
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import setup_wizard  # noqa: E402
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+setup_wizard.register()
+from setup_wizard.mhw_integration import mhw_audit, mhw_outlines, mhw_textures  # noqa: E402
+from setup_wizard.mhw_integration.mhw_names import is_finger_bone, is_junk_mesh  # noqa: E402
+
+RED, BLACK, GREY = (200, 40, 40), (2, 2, 2), (90, 90, 90)
+work = Path(tempfile.mkdtemp())
+(work / "Materials").mkdir()
+(work / "Textures").mkdir()
+
+
+def write_png(name, rgba):
+    mhw_textures._save_image_rgba_u8(rgba, str(work / "Textures" / name))
+
+
+def write_material(name, tex, matcap=None, **floats):
+    def slot(t):
+        return {"m_Texture": {"IsNull": False, "Name": t}}
+    envs = {"_MainTex": slot(tex + "_D"), "_LightTex": slot(tex + "_N")}
+    if matcap:
+        envs["_MatCapTex"] = slot(matcap)
+    data = {"m_Name": name, "m_SavedProperties": {"m_TexEnvs": envs, "m_Floats": {
+        "_Cull": 2.0, "_SrcBlend": 1.0, "_DstBlend": 0.0, "_AlphaClip": 0.0, **floats}}}
+    (work / "Materials" / f"{name}.json").write_text(json.dumps(data))
+
+
+# Cloth atlas: left half red skirt, right half grey; body atlas: left half black tights, right half black boots
+cloth = np.full((64, 64, 4), 255, np.uint8)
+cloth[:, :32, :3], cloth[:, 32:, :3] = RED, GREY
+body = np.full((64, 64, 4), 255, np.uint8)
+body[..., :3] = BLACK
+lace = np.full((64, 64, 4), 255, np.uint8)
+lace[:32, :, 3] = 0
+normal = np.full((64, 64, 4), 255, np.uint8)
+normal[..., :2] = (128, 200)
+for stem, img in (("Cloth", cloth), ("Body", body), ("Lace", lace)):
+    write_png(stem + "_D.png", img)
+    write_png(stem + "_N.png", normal)
+write_png("Eff_Matcap_Socks.png", body)
+write_material("MAT_Cloth", "Cloth", _Cull=0.0)
+write_material("MAT_Body", "Body", matcap="Eff_Matcap_Socks")
+write_material("MAT_Lace", "Lace", _AlphaClip=1.0)
+
+arm = bpy.data.objects.new("Armature", bpy.data.armatures.new("Armature"))
+bpy.context.scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode="EDIT")
+for bone in ("Root", "Bip001 L Thigh", "Bip001 Spine", "Flap_01", "Tube_01"):
+    eb = arm.data.edit_bones.new(bone)
+    eb.head, eb.tail = (0, 0, 0), (0, 0, 0.1)
+    if bone != "Root":
+        eb.parent = arm.data.edit_bones["Root"]
+bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def tube(name, material, bone, radius, z0, z1, u0, u1, x=0.0, wall=0.0, segs=24):
+    """Open tube, cut into two halves with doubled vertices like a UV seam; ``wall`` adds an inner layer."""
+    verts, faces, uvs = [], [], []
+    for r, flip in ((radius, False),) + (((radius - wall, True),) if wall else ()):
+        for half in (0, 1):
+            base = len(verts)
+            for s in range(segs // 2 + 1):
+                a = 2 * math.pi * (half * segs // 2 + s) / segs
+                for z, v in ((z0, 0.1), (z1, 0.9)):
+                    verts.append((x + r * math.cos(a), r * math.sin(a), z))
+                    uvs.append((u0 + (u1 - u0) * s / (segs / 2), v))
+            for s in range(segs // 2):
+                q = [base + 2 * s, base + 2 * s + 2, base + 2 * s + 3, base + 2 * s + 1]
+                faces.append(q[::-1] if flip else q)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    layer = me.uv_layers.new(name="UV0")
+    for loop in me.loops:
+        layer.data[loop.index].uv = uvs[loop.vertex_index]
+    me.materials.append(bpy.data.materials.get(material) or bpy.data.materials.new(material))
+    obj = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.vertex_groups.new(name=bone).add(range(len(verts)), 1.0, "REPLACE")
+    obj.modifiers.new("Armature", "ARMATURE").object = arm
+    return obj
+
+
+tube("Flap", "MAT_Cloth", "Flap_01", 0.25, 0.4, 0.9, 0.05, 0.45)                      # one sheet: needs an inside
+tube("Tube", "MAT_Cloth", "Tube_01", 0.10, 1.0, 1.5, 0.55, 0.95, x=0.6, wall=0.004)    # already has one
+tube("Legs", "MAT_Body", "Bip001 L Thigh", 0.08, 0.0, 0.8, 0.05, 0.45)                 # tights
+tube("Chest", "MAT_Body", "Bip001 Spine", 0.12, 0.95, 1.4, 0.55, 0.95)                 # black, but no tights
+tube("Gear", "MAT_Lace", "Bip001 Spine", 0.05, 1.5, 1.6, 0.05, 0.95)
+tube("Hero_Outline", "MAT_Body", "Bip001 Spine", 0.13, 0.9, 1.4, 0.05, 0.95)           # game's own outline
+
+out = work / "out"
+
+
+def prep():
+    bpy.ops.mhw_gacha.run_zzz_mhw_prep(source_dir=str(work), output_textures_dir=str(out),
+                                       report_output_path=str(work / "sum.json"))
+    return json.loads((work / "sum.json").read_text())
+
+
+def shape():
+    return {o.name: [tuple(round(c, 6) for c in v.co) for v in o.data.vertices]
+            for o in bpy.context.scene.objects if o.type == "MESH"}
+
+
+rep = prep()
+D = bpy.data.objects
+
+# Names
+assert "Hero_Outline" not in D and "Gear" in D
+assert is_finger_bone("MhBone_033") and not is_finger_bone("MhBone_066")
+assert is_finger_bone("ring_01_l") and not is_finger_bone("EarRing_01")
+assert not is_junk_mesh("Petal_01") and is_junk_mesh("Hero_Weapon01")
+
+# Lining: every open single sheet but not the one with an inner layer; lace keeps its picture and its holes
+linings = {c["source_mesh"]: c["triangles_with_own_picture"] for c in rep["cloth_lining"]["created_linings"]}
+assert linings == {"Flap": 0, "Legs": 0, "Chest": 0, "Gear": 48}, linings
+# ... right colour, seams and hem closed, facing inward
+lining = D["Flap_InnerLining"].data
+assert all(p.normal.x * p.center.x + p.normal.y * p.center.y < 0 for p in lining.polygons), "faces outward"
+assert all(0.2494 < math.hypot(v.co.x, v.co.y) < 0.2501 for v in lining.vertices), "inset"
+by_pos = {}
+for v in D["Flap"].data.vertices:
+    by_pos.setdefault(tuple(round(c, 5) for c in v.co), []).append(v.index)
+parents = mhw_outlines.shell_parent_indices(D["Flap"], D["Flap_InnerLining"])
+place = {p: lining.vertices[i].co for i, p in enumerate(parents)}
+assert all((place[g[0]] - place[i]).length < 1e-6 for g in by_pos.values() for i in g), "lining seam open"
+img = bpy.data.images["MHW_Cloth_InnerLining_BML"]
+px = np.array(img.pixels[:]).reshape(img.size[1], img.size[0], 4)
+u, v = lining.uv_layers[0].data[0].uv
+got = px[int(v * img.size[1]), int(u * img.size[0]), :3] * 255
+assert np.allclose(got, np.array(RED) * 0.75, atol=2), got
+
+# Outlines: exact thickness, closed at seams
+hull = D["MHW_Outline_Flap"].data
+assert all(abs(math.hypot(v.co.x, v.co.y) - 0.25185) < 3e-5 for v in hull.vertices)
+assert "MHW_Outline_Flap_InnerLining" not in D
+
+# Textures
+man = {t["file"]: t["stats"] for t in rep["textures"]["manifest"]["textures"]}
+bml = mhw_textures._load_image_rgba_u8(str(out / "Body_BML.png"))[0]
+assert bml[32, 16, 0] > 25 and bml[32, 48, 0] == 2, "only the legs get brighter"
+assert mhw_textures._load_image_rgba_u8(str(out / "Cloth_NM.png"))[0][5, 5, 1] == 200, "green must not flip"
+cut = mhw_textures._load_image_rgba_u8(str(out / "Lace_Cut_BML.png"))[0][..., 3]
+assert cut.min() == 0 and cut.max() == 255
+assert {"MHW_Outline_BML.png", "MHW_Cloth_InnerLining_BML.png"} <= set(man)
+
+# Running prep again changes nothing; weight edits are noticed and synced
+before = shape()
+prep()
+assert shape() == before
+D["Flap"].vertex_groups.new(name="Bip001 Spine").add(range(10), 1.0, "REPLACE")
+shells = [D["MHW_Outline_Flap"], D["Flap_InnerLining"]]
+assert not any(mhw_outlines.shell_matches_source(s) for s in shells)
+bpy.ops.mhw_gacha.sync_face_outline_weights()
+assert all(mhw_outlines.shell_matches_source(s) for s in shells)
+
+# Audit: open steps are not failures, root weights are reported
+audit = mhw_audit.audit_mhw_readiness()
+assert not audit["blockers"] and audit["todo"], audit["blockers"]
+D["Chest"].vertex_groups.new(name="Root").add([0], 0.001, "ADD")
+assert mhw_audit.audit_mhw_readiness()["skinning_audit"]["root_bone_verts"] == {"Chest": 1}
+
+
+# ---------------------------------------------------------------------------
+# Every game: same facts out of very different material files
+# ---------------------------------------------------------------------------
+from setup_wizard.mhw_integration import mhw_intake, mhw_materials, mhw_parts  # noqa: E402
+
+
+def pack(name, materials, textures):
+    root = work / name
+    (root / "Textures").mkdir(parents=True)
+    for mat, data in materials.items():
+        (root / f"{mat}.json").write_text(json.dumps(data))
+    for tex, img in textures.items():
+        mhw_textures._save_image_rgba_u8(img, str(root / "Textures" / f"{tex}.png"))
+    return str(root)
+
+
+def unity(tex, shader="", **floats):
+    return {"m_Shader": {"Name": shader}, "m_SavedProperties": {
+        "m_TexEnvs": [{"first": k, "second": {"m_Texture": {"Name": v}}} for k, v in tex.items()], "m_Floats": floats}}
+
+
+def unreal(tex, base=None, **par):
+    return {"Textures": {k: f"/Game/X/{v}.{v}" for k, v in tex.items()},
+            "Parameters": {"Properties": {"BasePropertyOverrides": base or {}}, **par}}
+
+
+solid = np.full((8, 8, 4), 255, np.uint8)
+veil = solid.copy()
+veil[..., 3] = 90
+facts = {}
+for game, mats, texs in (
+    ("GENSHIN_IMPACT", {
+        "Avatar_Lady_Sword_Mira_Mat_Dress": unity({"_MainTex": "Mira_Dress"}, _MainTexAlphaUse=2, _SrcBlendMode=5,
+                                                  _DstBlendMode=10, _CullMode=0),
+        "Avatar_Lady_Sword_Mira_Mat_Hair": unity({"_MainTex": "Mira_Dress"}, _SrcBlendMode=1, _DstBlendMode=0,
+                                                 _CullMode=2)}, {"Mira_Dress": veil}),
+    ("HONKAI_STAR_RAIL", {
+        "Nova_00_Mat_Body_Trans": unity({"_MainTex": "Nova_Body"}),
+        "Mat_EyeShadow_00": unity({"_MainTex": "Nova_Body"}, "CRP_Character/EyeShadow")}, {"Nova_Body": solid}),
+    ("HONKAI_IMPACT_3RD", {
+        "Avatar_Io_C1_Material_Body": {"shader": "miHoYo_Character/Body_DualFace", "renderType": "Transparent",
+                                       "baseAlpha": "Mask: glow", "floats": {},
+                                       "textures": [{"slot": "_MainTex", "name": "Io_Body"}]}}, {"Io_Body": solid}),
+    ("ARKNIGHTS_ENDFIELD", {
+        "M_actor_ren_cloth_01": unity({"_BaseMap": "T_actor_ren_cloth_01_D", "_NormalMap": "T_actor_ren_cloth_01_N"},
+                                      _SurfaceType=0, _AlphaClip=1, _AlphaClipThreshold=0.4, _CullMode=0)},
+     {"T_actor_ren_cloth_01_D": solid, "T_actor_ren_cloth_01_N": solid}),
+    ("WUTHERING_WAVES", {
+        "MI_R2T1LinMd10011Face": unreal({"BaseMap": "T_R2T1LinMd10011Face_D"}),
+        "MI_R2T1LinMd10011Up": unreal({"BaseMap": "T_R2T1LinMd10011Up_D", "NormalMap": "T_R2T1LinMd10011Up_N"}),
+        "MI_R2T1LinMd10011Hair": unreal({"BaseMap": "T_R2T1LinMd10011Up_D"})},
+     {"T_R2T1LinMd10011Face_D": solid, "T_R2T1LinMd10011Up_D": solid, "T_R2T1LinMd10011Up_N": normal}),
+    ("SILVER_PALACE", {
+        "MI_BoDefault_C_Hair01_A": unreal({"BaseMap": "T_BoDefault_Hair01_A_D", "MRA Map": "T_BoDefault_Hair01_A_MRA"},
+                                          {"BlendMode": "BLEND_Masked"}),
+        "MI_BoDefault_C_Body01_A": unreal({"BaseMap": "T_BoDefault_Hair01_A_D"}, {"BlendMode": "BLEND_Masked",
+                                                                                "TwoSided": True})},
+     {"T_BoDefault_Hair01_A_D": veil}),
+):
+    folder = pack(game, mats, texs)
+    facts[game] = mhw_materials.load_material_metadata(folder)
+    assert {m["game"] for m in facts[game].values()} == {game}, (game, [m["game"] for m in facts[game].values()])
+    assert all(m["textures"]["main_d"] for m in facts[game].values()), game
+
+
+def fact(game, name):
+    return facts[game][name.lower()]
+
+
+dress = fact("GENSHIN_IMPACT", "Avatar_Lady_Sword_Mira_Mat_Dress")
+assert dress["surface"] == "blend" and dress["is_double_sided"] and not dress["is_weapon_material"]
+assert fact("HONKAI_STAR_RAIL", "Nova_00_Mat_Body_Trans")["surface"] == "blend"
+assert fact("HONKAI_STAR_RAIL", "Mat_EyeShadow_00")["surface"] == "overlay"
+io = fact("HONKAI_IMPACT_3RD", "Avatar_Io_C1_Material_Body")
+assert io["surface"] == "opaque" and io["is_double_sided"], "glow mask is no transparency"
+ren = fact("ARKNIGHTS_ENDFIELD", "M_actor_ren_cloth_01")
+assert ren["surface"] == "cut" and ren["floats"]["_Cutoff"] == 0.4 and not ren["normal_green_down"]
+assert fact("WUTHERING_WAVES", "MI_R2T1LinMd10011Up")["normal_green_down"], "Unreal normal maps are green-down"
+assert fact("SILVER_PALACE", "MI_BoDefault_C_Hair01_A")["surface"] == "opaque", "bangs fade is no cut-out"
+assert fact("SILVER_PALACE", "MI_BoDefault_C_Body01_A")["surface"] == "cut"
+
+# Normal maps: green flipped on request, X taken from the alpha channel when red is empty
+nm = str(work / "nm.png")
+mhw_textures.convert_normal_to_mhw_nm(str(work / "Textures" / "Cloth_N.png"), nm, flip_green=True)
+assert tuple(mhw_textures._load_image_rgba_u8(nm)[0][3, 3, :3]) == (128, 55, 0)
+packed = np.full((8, 8, 4), 255, np.uint8)
+packed[..., 1], packed[::2, :, 3] = 128, 60
+mhw_textures._save_image_rgba_u8(packed, str(work / "AG_N.png"))
+assert mhw_textures.convert_normal_to_mhw_nm(str(work / "AG_N.png"), nm)["x_was_in_alpha"]
+assert {int(v) for v in np.unique(mhw_textures._load_image_rgba_u8(nm)[0][..., 0])} == {60, 255}
+
+# One mesh for the whole character is cut into face, hair and body; shadow layers and placeholders go
+wuwa = facts["WUTHERING_WAVES"]
+whole = tube("Whole", "MI_R2T1LinMd10011Up", "Bip001 Spine", 0.2, 0.0, 1.0, 0.1, 0.9)
+for name in ("MI_R2T1LinMd10011Face", "MI_R2T1LinMd10011Hair", "Unassigned.001"):
+    whole.data.materials.append(bpy.data.materials.new(name))
+for p in whole.data.polygons:
+    p.material_index = p.index % 4
+kept, removed = mhw_parts.delete_hidden_layers([whole], wuwa)
+assert kept == [whole] and [r["why"] for r in removed] == ["no material"] and len(whole.data.polygons) == 18
+parts, _ = mhw_parts.split_combined_meshes(kept, wuwa)
+assert {o.name: len(o.data.polygons) for o in parts} == {"Whole_Face": 6, "Whole_Hair": 6, "Whole_Body": 6}
+for o in parts:
+    mhw_outlines.remove_mesh_object(o)
+
+# A veil gets an inside with its own picture, but no ink
+for o in [o for o in bpy.context.scene.objects if o.type == "MESH"]:
+    mhw_outlines.remove_mesh_object(o)
+tube("Veil", "Avatar_Lady_Sword_Mira_Mat_Dress", "Flap_01", 0.25, 0.4, 0.9, 0.05, 0.95)
+bpy.ops.mhw_gacha.run_zzz_mhw_prep(source_dir=str(work / "GENSHIN_IMPACT"), output_textures_dir=str(work / "out2"),
+                                   report_output_path=str(work / "sum2.json"))
+rep = json.loads((work / "sum2.json").read_text())
+assert rep["game"] == "Genshin Impact" and rep["see_through"] == {"Avatar_Lady_Sword_Mira_Mat_Dress": 1.0}
+assert not rep["outlines"]["created_outlines"] and "MHW_Outline_Veil" not in D
+assert [m.name for m in D["Veil_InnerLining"].data.materials] == ["Avatar_Lady_Sword_Mira_Mat_Dress"]
+assert (work / "out2" / "Mira_Dress_Soft_BML.png").exists()
+
+# A pack saved in an idle animation comes back to the pose it was skinned in
+arm.pose.bones["Flap_01"].location = (0, 0, 1)
+assert mhw_intake._clear_pose(bpy.context, arm) == 1 and arm.pose.bones["Flap_01"].location.length == 0
+assert is_finger_bone("Bip001LFinger01") and not is_junk_mesh("Lady_Bow") and is_junk_mesh("Face_Mask")
+print("PASS mhw_mode")

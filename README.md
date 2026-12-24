@@ -11,6 +11,27 @@
 
 ---
 
+## This Fork: MHW: Iceborne Mode
+
+This repository is a fork of [PaoloESAN/gacha-setup](https://github.com/PaoloESAN/gacha-setup). It adds one switch, **MHW: Iceborne Mode**, that gets a game character ready to be turned into a **Monster Hunter World: Iceborne** armor mod. With the switch off, the add-on behaves like the original.
+
+With the switch on, one button (**Run MHW Prep**) does this for a character from any of the games in the table of the [MHW guide](MHW_FORK_README.md#supported-games):
+
+1. Works out which game the character is from and imports it (`.zip`, `.7z`, folder, `.fbx` or `.uemodel`).
+2. Deletes weapons, shadow and effect layers, and other parts that would show up as solid junk in MHW.
+3. Adds an inside to open cloth such as coats and skirts, because MHW does not draw the back of a surface.
+4. Builds dark anime outlines.
+5. Converts the textures to MHW's three maps (color, normal, roughness) as PNG files.
+6. Writes a check report.
+
+It does **not** make a finished mod. The hunter skeleton, armor pieces, face, cloth physics and export are separate steps.
+
+> **Not tested in game yet.** Everything above was checked in Blender 5.3.1 only, with 12 characters from 10 games.
+
+Full guide: **[MHW_FORK_README.md](MHW_FORK_README.md)**
+
+---
+
 ## Supported Games
 
 * **Genshin Impact**
@@ -29,7 +50,9 @@
 
 ## Installation
 
-1. Download the `Gacha_Setup-<version>.zip` file from the **Releases** page.
+> These steps install the **original** add-on. This fork has no Releases page of its own: to get MHW: Iceborne Mode, make the zip as shown in the [MHW guide](MHW_FORK_README.md#installation) and use it in step 4.
+
+1. Download the `Gacha_Setup-<version>.zip` file from the original project's [Releases](https://github.com/PaoloESAN/gacha-setup/releases) page.
 2. In Blender 5.2 (recommended) or Blender/Goo Engine 4.1+, go to **Edit > Preferences > Add-ons**. If using Blender below 4.5, install BetterFBX first.
 3. Click the drop-down menu in the top right corner and select **Install from Disk...**
 4. Select the downloaded `Gacha_Setup-<version>.zip` file.
@@ -63,6 +86,8 @@ This project is an unofficial community tool built for Blender.
 This project is a derivative work modified in 2026 and distributed under the GNU General Public License v3 (GPL v3).
 
 - Original Repository & Author: [michael-gh1/Addons-And-Tools-For-Blender-miHoYo-Shaders](https://github.com/michael-gh1/Addons-And-Tools-For-Blender-miHoYo-Shaders)
+- Gacha Setup, which this fork is based on: [PaoloESAN/gacha-setup](https://github.com/PaoloESAN/gacha-setup)
+- MHW: Iceborne Mode (this fork): [kong1912/gacha-setup-mhw](https://github.com/kong1912/gacha-setup-mhw), under the same GPL v3 license
 
 ### Original Project Credits & Acknowledgments
 
@@ -161,5 +186,7 @@ In compliance with Section 5a of the GNU General Public License v3, the followin
 - **Shader, Outline & Material Fixes**:
   - Fixed broken outline rendering, eyeshadow, and outline line thickness across Genshin, ZZZ, and HSR models.
   - Enhanced post-processing execution and automated texture binding for both manual and standard imports.
+- **MHW: Iceborne Mode (this fork)**:
+  - Added `setup_wizard/mhw_integration/` and small guards in six existing files. They only act when the switch is on. Details: [MHW_FORK_README.md](MHW_FORK_README.md#what-was-changed).
 - **Codebase Refactoring & Streamlining**:
   - Removed Punishing: Gray Raven (PGR) support during an earlier cleanup; it has since been restored. Stopped bundling older third-party dependencies such as BetterFBX and the legacy auto-updater. BetterFBX must be installed separately when using Blender below 4.5.
