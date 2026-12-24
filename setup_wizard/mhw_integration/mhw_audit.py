@@ -16,7 +16,8 @@ import bmesh
 import bpy
 import numpy as np
 
-from .mhw_names import has_word, is_junk_mesh
+from .mhw_names import has_word, is_generated_shell, is_junk_mesh, mhbone_id
+from .mhw_outlines import shell_matches_source
 
 # MHW hard engine caps (verified in mhw-toolchain & mhw-physics)
 MHW_MAX_BONES_PER_MOD3 = 255
@@ -102,8 +103,8 @@ def audit_mhw_readiness(
 ) -> Dict[str, Any]:
     """Run a comprehensive MHW: Iceborne ``.mod3`` pre-flight readiness audit.
 
-    Returns a structured dict with ``status`` (``PASS`` / ``WARN`` / ``FAIL``),
-    ``blockers``, ``warnings``, ``bone_audit``, ``skinning_audit``, ``mesh_audit``,
+    Returns a structured dict with ``status`` (``PASS`` / ``TODO`` / ``WARN`` / ``FAIL``; TODO means
+    nothing is wrong, only later build steps are open), ``blockers``, ``todo``, ``warnings``, ``bone_audit``, ``skinning_audit``, ``mesh_audit``,
     and ``rig_traps``.
     """
     _ensure_object_mode()
@@ -125,6 +126,7 @@ def audit_mhw_readiness(
     )
 
     blockers: List[str] = []
+    todo: List[str] = []  # normal after prep: later build steps take care of these
     warnings: List[str] = []
 
     # ------------------------------------------------------------------
@@ -260,12 +262,22 @@ def audit_mhw_readiness(
             if armature and vg.name not in bone_names_set:
                 missing_bone_vgs.append(f"{obj.name}:{vg.name}")
 
+    root_names = {b.name for b in armature.data.bones if b.parent is None or mhbone_id(b.name) == 0} if armature else set()
+    root_weights: Dict[str, int] = {}
+    stale_shells: List[str] = []
+    for obj in active_meshes:
+        ids = {vg.index for vg in obj.vertex_groups if vg.name in root_names}
+        n = sum(1 for v in obj.data.vertices if any(g.group in ids and g.weight > 1e-5 for g in v.groups)) if ids else 0
+        if n:
+            root_weights[obj.name] = n
+        if is_generated_shell(obj.name) and not shell_matches_source(obj):
+            stale_shells.append(obj.name)
+
     total_bones = len(armature.data.bones) if armature else 0
     weighted_bones = len(bone_vert_counts)
     non_mhbone = sorted([b.name for b in armature.data.bones if not re.match(r"^MhBone_\d{3}$", b.name)]) if armature else []
     dup_001_bones = sorted([b.name for b in armature.data.bones if b.name.endswith(".001")]) if armature else []
     trailing_ws_bones = sorted([b.name for b in armature.data.bones if b.name != b.name.strip()]) if armature else []
-    wuwa_hn_bones = sorted([b.name for b in armature.data.bones if "_hn" in b.name.lower()]) if armature else []
     non_ascii_bones = sorted([b.name for b in armature.data.bones if not b.name.isascii()]) if armature else []
     unweighted_bones = sorted([b.name for b in armature.data.bones if bone_vert_counts.get(b.name, 0) == 0]) if armature else []
 
@@ -326,9 +338,9 @@ def audit_mhw_readiness(
     # 4. Classify Hard Blockers vs Warnings
     # ------------------------------------------------------------------
     if total_bones > MHW_MAX_BONES_PER_MOD3:
-        blockers.append(f"Bone count {total_bones} exceeds MHW 255-bone single-piece limit.")
+        blockers.append(f"Bone count {total_bones} exceeds the 255 bones one piece can hold: split it over armor pieces.")
     if len(non_mhbone) > 0:
-        blockers.append(f"{len(non_mhbone)} bone(s) do not match MhBone_NNN naming required by MHW Model Editor.")
+        todo.append(f"Move the weights to the hunter skeleton: {len(non_mhbone)} bone(s) are not named MhBone_NNN yet.")
     if over_8 > 0:
         blockers.append(f"{over_8} vertex/vertices exceed MHW 8-weight limit (max={max_w_per_v}).")
     if total_loose_verts > 0:
@@ -341,23 +353,21 @@ def audit_mhw_readiness(
     if junk_meshes:
         blockers.append(f"{len(junk_meshes)} leftover junk/stencil/prop mesh(es) present: {junk_meshes}.")
     if multi_material_meshes:
-        blockers.append(f"{len(multi_material_meshes)} multi-material mesh(es) need splitting to 1 material/submesh.")
+        todo.append(f"Split {len(multi_material_meshes)} mesh(es) with several materials into one material each: {[m['mesh'] for m in multi_material_meshes]}.")
 
     if any(m["uv_count"] > 1 for m in meshes_not_1_uv):
         extra_uv = [f"{m['mesh']}({m['uv_count']})" for m in meshes_not_1_uv if m["uv_count"] > 1]
         warnings.append(f"Meshes with >1 UV map (strip to UV0): {', '.join(extra_uv)}.")
     if shape_key_meshes:
-        warnings.append(f"{len(shape_key_meshes)} mesh(es) still have shape keys (convert to HelmFace bones and clear before export).")
+        todo.append(f"Turn the face shapes of {[m['mesh'] for m in shape_key_meshes]} into face bones, then clear the shape keys.")
     if unnorm > 0:
         warnings.append(f"{unnorm} vertex/vertices have unnormalized weights (|sum-1| > 0.02).")
     if empty_vgs:
-        warnings.append(f"{len(empty_vgs)} empty vertex group(s) found.")
+        todo.append(f"Remove {len(empty_vgs)} empty vertex group(s).")
     if dup_001_bones:
         warnings.append(f"{len(dup_001_bones)} duplicate '.001' bone(s) found: {dup_001_bones}.")
     if trailing_ws_bones:
         warnings.append(f"{len(trailing_ws_bones)} bone(s) have trailing/leading whitespace: {trailing_ws_bones}.")
-    if wuwa_hn_bones:
-        warnings.append(f"{len(wuwa_hn_bones)} '_HN' WuWa hair-anisotropy bone(s) detected: {wuwa_hn_bones[:10]}.")
     if total_gt90 > 0:
         warnings.append(f"{total_gt90} loop corner normal(s) ({gt90_pct}%) diverge >90° from vertex normals.")
     if arm_pose.get("is_asymmetric"):
@@ -379,13 +389,25 @@ def audit_mhw_readiness(
     if zero_length_spans:
         warnings.append(f"{len(zero_length_spans)} weighted bone(s) have <=0.5 mm parent span: {[x['bone'] for x in zero_length_spans]}.")
 
-    status = "FAIL" if blockers else ("WARN" if warnings else "PASS")
+    if zero_w > 0:
+        blockers.append(f"{zero_w} vertex/vertices follow no bone at all.")
+    if root_weights:
+        warnings.append(
+            "Vertices tied to the root bone (they can stay behind when an animation moves the root): "
+            + ", ".join(f"{n} on {m}" for m, n in root_weights.items()) + "."
+        )
+    if stale_shells:
+        warnings.append(f"Outline/lining no longer matches its mesh, run Sync or rebuild: {stale_shells}.")
+
+    status = "FAIL" if blockers else ("WARN" if warnings else ("TODO" if todo else "PASS"))
 
     return {
         "status": status,
         "blockers_count": len(blockers),
         "warnings_count": len(warnings),
+        "todo_count": len(todo),
         "blockers": blockers,
+        "todo": todo,
         "warnings": warnings,
         "bone_audit": {
             "armature_name": armature.name if armature else None,
@@ -396,7 +418,6 @@ def audit_mhw_readiness(
             "non_mhbone_sample": non_mhbone[:15],
             "duplicate_001_bones": dup_001_bones,
             "trailing_whitespace_bones": trailing_ws_bones,
-            "wuwa_hn_bones": wuwa_hn_bones,
             "non_ascii_bones_count": len(non_ascii_bones),
             "unweighted_bones_count": len(unweighted_bones),
         },
@@ -408,6 +429,7 @@ def audit_mhw_readiness(
             "unweighted_verts": zero_w,
             "empty_vertex_groups_count": len(empty_vgs),
             "empty_vertex_groups_sample": empty_vgs[:15],
+            "root_bone_verts": root_weights,
             "missing_bone_vgroups_count": len(missing_bone_vgs),
             "missing_bone_vgroups_sample": missing_bone_vgs[:15],
         },
@@ -450,12 +472,16 @@ def format_audit_report(audit: Dict[str, Any]) -> str:
         f"Meshes: {ma['mesh_count']} | Verts: {ma['total_vertices']:,} | Tris: {ma['total_triangles']:,} | Loose verts: {ma['total_loose_vertices']} | Split normals >90°: {ma['total_custom_normal_gt90']} ({ma['custom_normal_gt90_pct']}%)",
         f"Skinning: max {sa['max_weights_per_vertex']} w/v (>8: {sa['verts_over_8_weights']}, >4: {sa['verts_over_4_weights']}) | Unnormalized: {sa['unnormalized_weight_verts']} | Empty VGs: {sa['empty_vertex_groups_count']}",
         f"Arm Pose: L={ap.get('left_arm_drop_deg')}° vs R={ap.get('right_arm_drop_deg')}° (asymmetric={ap.get('is_asymmetric')})",
-        f"Rig Traps: 0-weight limbs={len(rt['zero_weight_main_limb_bones'])}, breast-cloth={len(rt['breast_parented_cloth_chains'])}, spine-skirts={len(rt['spine_parented_skirt_chains'])}, fork-roots={len(rt['physics_fork_roots'])}, dup-.001={len(ba['duplicate_001_bones'])}, _HN={len(ba['wuwa_hn_bones'])}",
+        f"Rig Traps: 0-weight limbs={len(rt['zero_weight_main_limb_bones'])}, breast-cloth={len(rt['breast_parented_cloth_chains'])}, spine-skirts={len(rt['spine_parented_skirt_chains'])}, fork-roots={len(rt['physics_fork_roots'])}, dup-.001={len(ba['duplicate_001_bones'])}",
     ]
     if audit["blockers"]:
         lines.append(f"\nBLOCKERS ({len(audit['blockers'])}):")
         for b in audit["blockers"]:
             lines.append(f"  [FAIL] {b}")
+    if audit["todo"]:
+        lines.append(f"\nSTILL TO DO BEFORE EXPORT ({len(audit['todo'])}):")
+        for t in audit["todo"]:
+            lines.append(f"  [TODO] {t}")
     if audit["warnings"]:
         lines.append(f"\nWARNINGS ({len(audit['warnings'])}):")
         for w in audit["warnings"]:

@@ -740,6 +740,59 @@ def _barycentric_weights_on_triangle(p, a, b, c):
     return (u / s, v / s, w / s) if s > 1e-12 else (1.0, 0.0, 0.0)
 
 
+def shell_parent_indices(source, shell):
+    """Exact source vertex of every shell vertex, or None when the source mesh was changed since.
+
+    The stored map counts only while the source still has as many vertices as when the shell was built
+    and every shell vertex still sits next to its parent (an edit can keep the count but reorder them).
+    """
+    n_src = len(source.data.vertices)
+    attr = shell.data.attributes.get(PARENT_VERT_ATTR_NAME)
+    if attr is None or attr.domain != "POINT" or shell.get("mhw_shell_source_verts", n_src) != n_src:
+        return None
+    vals = [int(item.value) for item in attr.data]
+    if len(vals) != len(shell.data.vertices) or not all(0 <= i < n_src for i in vals):
+        return None
+    to_src = source.matrix_world.inverted() @ shell.matrix_world
+    for sv, i in zip(shell.data.vertices, vals):
+        if (to_src @ sv.co - source.data.vertices[i].co).length > SHELL_MAX_OFFSET_M:
+            return None
+    return vals
+
+
+def find_shell_source(shell):
+    base = re.sub(r"\.\d{3}$", "", shell.name)
+    base = base[len(OUTLINE_PREFIX):] if base.startswith(OUTLINE_PREFIX) else base[:-len(LINING_SUFFIX)]
+    name = shell.get("mhw_shell_source_mesh") or shell.get("mhw_outline_source_mesh") or base
+    src = bpy.data.objects.get(name)
+    return src if src is not None and src.type == "MESH" else None
+
+
+def _weights_by_name(obj):
+    """Per vertex ``{bone: share}``, normalized the way the exporter and the sync do it."""
+    names = {g.index: g.name for g in obj.vertex_groups}
+    return [
+        _normalize_weights({names[g.group]: g.weight for g in v.groups if g.group in names})
+        for v in obj.data.vertices
+    ]
+
+
+def shell_matches_source(shell, tolerance=0.01):
+    """True when an outline or lining still fits its mesh: same shape and same weights."""
+    src = find_shell_source(shell)
+    if src is None:
+        return False
+    parents = shell_parent_indices(src, shell)
+    if parents is None:
+        return False
+    shell_w, src_w = _weights_by_name(shell), _weights_by_name(src)
+    for vi, pi in enumerate(parents):
+        a, b = shell_w[vi], src_w[pi]
+        if any(abs(a.get(k, 0.0) - b.get(k, 0.0)) > tolerance for k in set(a) | set(b)):
+            return False
+    return True
+
+
 def sync_outline_weights_from_source(face_obj, outline_obj, max_weights=8):
     """Copy exact vertex weights from ``face_obj`` onto ``outline_obj`` (normalized, <= max_weights).
 
@@ -771,20 +824,7 @@ def sync_outline_weights_from_source(face_obj, outline_obj, max_weights=8):
                     wdict[nm] = float(g.weight)
         src_weights.append(_normalize_weights(wdict, max_weights=max_weights))
 
-    # The exact map only counts while the source still has the vertices it had when the shell was built,
-    # and every vertex still sits next to its parent (an edit can keep the count but change the order).
-    parent_indices = None
-    pidx_attr = ol_me.attributes.get(PARENT_VERT_ATTR_NAME)
-    built_with = outline_obj.get("mhw_shell_source_verts", n_src)
-    if pidx_attr is not None and pidx_attr.domain == "POINT" and len(pidx_attr.data) == n_ol and built_with == n_src:
-        vals = [int(item.value) for item in pidx_attr.data]
-        to_src = face_obj.matrix_world.inverted() @ outline_obj.matrix_world
-        if all(0 <= idx < n_src for idx in vals) and all(
-            (to_src @ ov.co - src_me.vertices[idx].co).length < SHELL_MAX_OFFSET_M
-            for ov, idx in zip(ol_me.vertices, vals)
-        ):
-            parent_indices = vals
-
+    parent_indices = shell_parent_indices(face_obj, outline_obj)
     target_weights = []
     if parent_indices is not None:
         method = "parent_vert_idx"
@@ -892,12 +932,9 @@ def sync_all_shell_weights(context=None, max_weights=8, only_faces=False):
     for shell in list(context.scene.objects):
         if shell.type != "MESH" or not is_generated_shell(shell.name):
             continue
-        guess = re.sub(r"\.\d{3}$", "", shell.name)
-        guess = guess[len(OUTLINE_PREFIX):] if guess.startswith(OUTLINE_PREFIX) else guess[:-len(LINING_SUFFIX)]
-        src_name = shell.get("mhw_shell_source_mesh") or shell.get("mhw_outline_source_mesh") or guess
-        src = bpy.data.objects.get(src_name)
-        if src is None or src.type != "MESH":
-            print(f"[MHW Outlines] {shell.name}: source mesh '{src_name}' not found, weights not synced")
+        src = find_shell_source(shell)
+        if src is None:
+            print(f"[MHW Outlines] {shell.name}: source mesh not found, weights not synced")
             continue
         if only_faces and not has_word(src.name, ("face", "head")):
             continue

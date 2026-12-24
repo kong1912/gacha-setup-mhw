@@ -27,7 +27,7 @@ class MHW_OT_DeleteEyeshadowStrips(Operator):
 class MHW_OT_SelfLineCloth(Operator):
     """Build the inside of open double-sided cloth (coat, skirt) in the colour of the cloth itself"""
     bl_idname = "mhw_gacha.self_line_cloth"
-    bl_label = "Self-Line Double-Sided Cloth"
+    bl_label = "Line Open Cloth"
     bl_options = {"REGISTER", "UNDO"}
 
     source_dir: StringProperty(name="Source Dir", default="", subtype="DIR_PATH")

@@ -50,19 +50,19 @@ class MHWModeProperties(PropertyGroup):
     )
 
     self_line_double_sided_cloth: BoolProperty(
-        name="Self-Line Double-Sided Cloth (_Cull=0)",
+        name="Line Open Cloth (coat, skirt)",
         description=(
-            "Duplicate open single-sheet cloth panels marked _Cull=0, flip normals, inset +0.5 mm, "
-            "and assign a plain matte inner lining preserving 100% skin weights"
+            "Give coats and skirts that are one sheet thick an inside: only where the back can really be "
+            "seen, in the cloth's own colour, following the same bones"
         ),
         default=True,
     )
 
     generate_realized_outlines: BoolProperty(
-        name="Generate Realized MHW Outlines",
+        name="Build Outlines",
         description=(
-            "Realize ZZZ Outlines / face_outlines Geometry Nodes via Realize Instances "
-            "with face mask + blink exclusion, backface culling ON, and Mod3_Mesh_ShadowFlag = 17"
+            "Build real outline meshes (flipped copy pushed out by the thickness below per surface), "
+            "without eyes, eyelids, nose and mouth, and without shadows"
         ),
         default=True,
     )
@@ -121,14 +121,14 @@ class MHWModeProperties(PropertyGroup):
         name="Defer Face Outline (for CH-04 Face Rig)",
         description=(
             "Skip generating MHW_Outline_* on face meshes during 1-click prep so you can rig "
-            "CH-04 / HelmFace anime-face bones first, then generate or run Sync Face Outline Weights"
+            "CH-04 / HelmFace anime-face bones first, then generate it or run Sync Outline + Lining Weights"
         ),
         default=False,
     )
 
     lift_matcap_tights: BoolProperty(
-        name="Lift Pitch-Black MatCap Tights",
-        description="Automatically lift near-pitch-black MatCap-dependent tights albedo during MHW texture conversion",
+        name="Brighten Black Tights",
+        description="Brighten pitch-black tights a little (only the leg pieces that use a socks matcap), so the leg shape stays visible",
         default=True,
     )
 
