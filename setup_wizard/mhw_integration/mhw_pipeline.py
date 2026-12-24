@@ -45,24 +45,40 @@ class MHW_OT_SelfLineCloth(Operator):
 
 
 class MHW_OT_GenerateOutlines(Operator):
-    """Generate realized MHW inverted-hull cel-outlines preserving 100% skin weights"""
+    """Generate exact metric per-surface MHW inverted-hull cel-outlines preserving 100% skin weights"""
     bl_idname = "mhw_gacha.generate_outlines"
     bl_label = "Generate MHW Outlines"
     bl_options = {"REGISTER", "UNDO"}
 
-    thickness_mm: FloatProperty(name="Thickness (mm)", default=1.6, min=0.2, max=5.0)
+    thickness_cloth_mm: FloatProperty(name="Cloth (mm)", default=1.85, min=0.2, max=5.0)
+    thickness_hair_mm: FloatProperty(name="Hair (mm)", default=1.85, min=0.2, max=5.0)
+    thickness_skin_mm: FloatProperty(name="Skin (mm)", default=1.50, min=0.2, max=5.0)
+    thickness_face_mm: FloatProperty(name="Face (mm)", default=1.30, min=0.2, max=5.0)
+    thickness_fingers_mm: FloatProperty(name="Fingers (mm)", default=1.00, min=0.2, max=5.0)
     include_face: BoolProperty(name="Include Face Outlines", default=True)
 
     def execute(self, context):
         from setup_wizard.mhw_integration.mhw_outlines import generate_mhw_outlines
         props = _get_props(context)
-        thick = self.thickness_mm if self.options.is_invoke else (
-            self.thickness_mm if self.thickness_mm != 1.6 else (props.outline_thickness_mm if props else 1.6)
+
+        def _pick(op_prop, scene_prop):
+            if self.properties.is_property_set(op_prop):
+                return getattr(self, op_prop)
+            if props is not None and hasattr(props, scene_prop):
+                return getattr(props, scene_prop)
+            return getattr(self, op_prop)
+
+        res = generate_mhw_outlines(
+            thickness_cloth_mm=_pick("thickness_cloth_mm", "outline_thickness_cloth_mm"),
+            thickness_hair_mm=_pick("thickness_hair_mm", "outline_thickness_hair_mm"),
+            thickness_skin_mm=_pick("thickness_skin_mm", "outline_thickness_skin_mm"),
+            thickness_face_mm=_pick("thickness_face_mm", "outline_thickness_face_mm"),
+            thickness_fingers_mm=_pick("thickness_fingers_mm", "outline_thickness_fingers_mm"),
+            include_face=self.include_face,
         )
-        res = generate_mhw_outlines(thickness_mm=thick, include_face=self.include_face)
         self.report(
             {"INFO"},
-            f"Realized {len(res['created_outlines'])} MHW outline mesh(es) ({res['total_outline_triangles']} tris).",
+            f"Generated {len(res['created_outlines'])} MHW outline mesh(es) ({res['total_outline_triangles']} tris).",
         )
         return {"FINISHED"}
 
@@ -230,10 +246,17 @@ class MHW_OT_RunZZZMHWPrep(Operator):
         if props is None or props.self_line_double_sided_cloth:
             summary["cloth_lining"] = self_line_double_sided_cloth(source_dir=sdir, meshes=meshes, inset_mm=0.5)
 
-        # 7. Realize MHW inverted-hull outlines
+        # 7. Generate exact metric per-surface MHW inverted-hull outlines
         if props is None or props.generate_realized_outlines:
-            thick = props.outline_thickness_mm if props else 1.6
-            summary["outlines"] = generate_mhw_outlines(meshes=meshes, thickness_mm=thick, include_face=True)
+            summary["outlines"] = generate_mhw_outlines(
+                meshes=meshes,
+                thickness_cloth_mm=(props.outline_thickness_cloth_mm if props else 1.85),
+                thickness_hair_mm=(props.outline_thickness_hair_mm if props else 1.85),
+                thickness_skin_mm=(props.outline_thickness_skin_mm if props else 1.50),
+                thickness_face_mm=(props.outline_thickness_face_mm if props else 1.30),
+                thickness_fingers_mm=(props.outline_thickness_fingers_mm if props else 1.00),
+                include_face=True,
+            )
 
         # 8. Convert MHW textures (when mhw_textures is present & source_dir exists)
         odir = self.output_textures_dir or (props.output_textures_dir if props else "")

@@ -67,13 +67,53 @@ class MHWModeProperties(PropertyGroup):
         default=True,
     )
 
-    outline_thickness_mm: FloatProperty(
-        name="Outline Thickness (mm)",
-        description="Target inverted-hull outline thickness in millimeters (MHW sweet spot: 1.3-1.9 mm)",
-        default=1.6,
+    outline_thickness_cloth_mm: FloatProperty(
+        name="Cloth Outline (mm)",
+        description="Inverted-hull outline thickness for cloth & garments (MHW calibrated: 1.8-1.9 mm)",
+        default=1.85,
         min=0.2,
         max=5.0,
-        step=10,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_hair_mm: FloatProperty(
+        name="Hair / Headgear Outline (mm)",
+        description="Inverted-hull outline thickness for hair & rigid headgear (MHW calibrated: 1.8-1.9 mm)",
+        default=1.85,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_skin_mm: FloatProperty(
+        name="Skin Outline (mm)",
+        description="Inverted-hull outline thickness for skin limbs, torso & neck (MHW calibrated: 1.5 mm)",
+        default=1.50,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_face_mm: FloatProperty(
+        name="Face / Jawline Outline (mm)",
+        description="Inverted-hull outline thickness for face & jawline contour (MHW calibrated: 1.3 mm)",
+        default=1.30,
+        min=0.2,
+        max=5.0,
+        step=5,
+        precision=2,
+    )
+
+    outline_thickness_fingers_mm: FloatProperty(
+        name="Fingers Outline (mm)",
+        description="Inverted-hull outline thickness for fingers with bone weight > 0.25 (MHW calibrated: 1.0 mm)",
+        default=1.00,
+        min=0.2,
+        max=5.0,
+        step=5,
         precision=2,
     )
 

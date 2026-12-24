@@ -1,14 +1,132 @@
-"""MHW: Iceborne Geometry-Nodes Cel-Outline Realizer.
+"""MHW: Iceborne Exact Metric Inverted-Hull Cel-Outline Builder.
 
-Loads ZZZ Outlines / face_outlines from bundled shaders/zzz/ZZZ Setup v7.blend,
-injects GeometryNodeRealizeInstances before Group Output (so modifier_apply works cleanly),
-applies face mask + blink-morph vertex exclusion (>0.15 mm), preserves 100% skin weights,
-and emits separate single-material outline shell objects with Mod3_Mesh_ShadowFlag = 17.
+Implements the verified MHW cel-shading outline algorithm from
+``skills/skills/mhw-textures-paint/reference/outlines-cel-shading.md`` (§1-§5):
+- Smooth position-welded normals on a 0.05 mm quantization grid with a -0.25 dot guard
+  so UV seams never crack and opposing thin cloth flaps never cancel out.
+- Exact per-surface metric extrusion in meters (zero arbitrary GN magic scaling):
+  - Cloth & garments:        1.85 mm (configurable 1.8-1.9 mm)
+  - Hair & rigid headgear:   1.85 mm (configurable 1.8-1.9 mm)
+  - Skin (limbs/torso/neck): 1.50 mm
+  - Face / jawline contour:  1.30 mm
+  - Fingers (weight > 0.25): 1.00 mm
+  Shared boundary vertices at the same 3D position average their thicknesses cleanly.
+- Mandatory face exclusions: upstream ``create_face_outline_mask`` + blink-morph (>0.15 mm)
+  + eye-socket proximity (<3.2 cm, forward-facing) + frontal nose/mouth box + mouth interior.
+- Flipped winding (``flip_normals``), backface culling ON, ``Mod3_Mesh_ShadowFlag = 17``,
+  100% skin weight preservation (<= 8 weights/vert), 1 clean UV map (``UV0``), 0 loose verts.
 """
 
-import os
+from collections import defaultdict
+import re
 import bpy
 import bmesh
+from mathutils import Vector
+
+# Default calibrated MHW per-surface thicknesses in millimeters (outlines-cel-shading.md §3)
+DEFAULT_THICKNESS_MM = {
+    "cloth": 1.85,
+    "hair": 1.85,
+    "skin": 1.50,
+    "face": 1.30,
+    "fingers": 1.00,
+}
+
+# Quantization grid: 1 / 0.00005 m = 20000 steps per meter (0.05 mm grid)
+POS_QUANT_SCALE = 20000.0
+
+FINGER_BONE_KEYWORDS = (
+    "thumb",
+    "index",
+    "middle",
+    "ring",
+    "pinky",
+    "finger",
+    "指",
+)
+
+HAIR_KEYWORDS = (
+    "hair",
+    "hairpin",
+    "ear",
+    "hat",
+    "headgear",
+    "crown",
+    "horn",
+    "ahoge",
+)
+
+CLOTH_MAT_OR_OBJ_KEYWORDS = (
+    "cloth",
+    "coat",
+    "dress",
+    "skirt",
+    "jacket",
+    "cape",
+    "sleeve",
+    "shirt",
+    "pants",
+    "shoe",
+    "boot",
+    "armor",
+    "armour",
+    "garment",
+    "outfit",
+    "body_2",
+    "body2",
+    "body_3",
+    "body3",
+    "map2",
+)
+
+CLOTH_PHYSICS_BONE_KEYWORDS = (
+    "furisode",
+    "majia",
+    "skirt",
+    "sleeve",
+    "coat",
+    "cape",
+    "cloth",
+    "dress",
+    "ribbon",
+    "sash",
+    "tassel",
+    "haori",
+    "cloak",
+    "scarf",
+    "apron",
+    "belt",
+    "pds_",
+    "ld_",
+    "q_",
+)
+
+SKIN_BONE_KEYWORDS = (
+    "upperarm",
+    "forearm",
+    "uparmtwist",
+    "foretwist",
+    "hand",
+    "wrist",
+    "elbow",
+    "clavicle",
+    "thigh",
+    "calf",
+    "knee",
+    "foot",
+    "toe",
+    "neck",
+    "spine",
+    "pelvis",
+    "chest",
+    "hip",
+)
+
+EXCLUDED_ALPHA_CARD_KEYWORDS = (
+    "flyaway",
+    "alpha_card",
+    "alphacard",
+)
 
 
 def _ensure_object_mode():
@@ -21,57 +139,6 @@ def _ensure_object_mode():
             bpy.ops.object.mode_set(mode="OBJECT")
         except RuntimeError:
             pass
-
-
-def _get_zzz_v7_blend_path():
-    pkg_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(pkg_dir, "shaders", "zzz", "ZZZ Setup v7.blend")
-
-
-def _ensure_realized_outline_node_group(base_ng_name):
-    """Load base_ng_name from ZZZ Setup v7.blend and return a clone with Realize Instances injected."""
-    mhw_name = f"{base_ng_name} (MHW Realized)"
-    existing = bpy.data.node_groups.get(mhw_name)
-    if existing is not None:
-        return existing
-
-    src = bpy.data.node_groups.get(base_ng_name)
-    if src is None:
-        blend_path = _get_zzz_v7_blend_path()
-        if not os.path.isfile(blend_path):
-            raise FileNotFoundError(f"Missing bundled outline blend: {blend_path}")
-        with bpy.data.libraries.load(blend_path, link=False) as (df, dt):
-            if base_ng_name in df.node_groups:
-                dt.node_groups = [base_ng_name]
-        src = bpy.data.node_groups.get(base_ng_name)
-    if src is None:
-        raise RuntimeError(f"Could not load node group '{base_ng_name}' from ZZZ Setup v7.blend")
-
-    ng = src.copy()
-    ng.name = mhw_name
-
-    # Patch face_outlines to honor red vertex color mask if applicable
-    if base_ng_name == "face_outlines":
-        try:
-            from setup_wizard.services.zzz_outline_mask_service import patch_face_outlines_node_group
-            patch_face_outlines_node_group(ng)
-        except Exception as exc:
-            print(f"[MHW Outlines] Notice patching face_outlines: {exc}")
-
-    # Inject GeometryNodeRealizeInstances right before Group Output
-    g_out = next((n for n in ng.nodes if n.type == "GROUP_OUTPUT"), None)
-    if g_out and g_out.inputs and g_out.inputs[0].is_linked:
-        link = g_out.inputs[0].links[0]
-        if link.from_node.bl_idname != "GeometryNodeRealizeInstances":
-            src_sock = link.from_socket
-            ng.links.remove(link)
-            realize = ng.nodes.new("GeometryNodeRealizeInstances")
-            realize.name = "MHW_Realize_Instances"
-            realize.location = (g_out.location.x - 180, g_out.location.y)
-            ng.links.new(src_sock, realize.inputs["Geometry"])
-            ng.links.new(realize.outputs["Geometry"], g_out.inputs[0])
-
-    return ng
 
 
 def _get_or_create_outline_material(mat_name, ink_color=(0.03, 0.03, 0.04, 1.0)):
@@ -92,59 +159,342 @@ def _get_or_create_outline_material(mat_name, ink_color=(0.03, 0.03, 0.04, 1.0))
     return mat
 
 
-def _mask_blink_morph_verts_in_face_mask(face_obj, blink_threshold_m=0.00015):
-    """Zero red channel of FaceOutlineMask on vertices that move > 0.15 mm during blink shape keys."""
-    me = face_obj.data
-    if not me.shape_keys or not me.shape_keys.key_blocks:
-        return 0
-    basis = me.shape_keys.key_blocks[0]
-    blink_keys = [
-        kb for kb in me.shape_keys.key_blocks[1:]
-        if any(k in kb.name.lower() for k in ("blink", "close", "wink", "まばたき", "ウィンク", "半闭"))
-    ]
-    if not blink_keys:
-        return 0
-
-    moving_verts = set()
-    for kb in blink_keys:
-        for i, (p, b) in enumerate(zip(kb.data, basis.data)):
-            if (p.co - b.co).length > blink_threshold_m:
-                moving_verts.add(i)
-
-    if not moving_verts:
-        return 0
-
-    col_attr = me.color_attributes.get("FaceOutlineMask") or me.color_attributes.active_color
-    if col_attr is None:
-        return 0
-
-    if col_attr.domain == "POINT":
-        for vi in moving_verts:
-            if vi < len(col_attr.data):
-                col_attr.data[vi].color = (0.0, 0.0, 0.0, 1.0)
-    elif col_attr.domain == "CORNER":
-        for loop in me.loops:
-            if loop.vertex_index in moving_verts:
-                col_attr.data[loop.index].color = (0.0, 0.0, 0.0, 1.0)
-    return len(moving_verts)
+def _find_armature(obj):
+    for mod in obj.modifiers:
+        if mod.type == "ARMATURE" and mod.object is not None:
+            return mod.object
+    if obj.parent and obj.parent.type == "ARMATURE":
+        return obj.parent
+    return next((o for o in bpy.context.scene.objects if o.type == "ARMATURE"), None)
 
 
-def _thickness_mm_to_zzz_gn_value(thickness_mm):
-    """Convert target MHW thickness (mm) to ZZZ Outlines GN Input_7 units.
+def _is_finger_bone(bone_name):
+    low = bone_name.lower()
+    if any(k in low for k in FINGER_BONE_KEYWORDS):
+        return True
+    # MHW standard finger bone range: MhBone_040 .. MhBone_069
+    m = re.match(r"^mhbone_(\d{3})$", low)
+    if m and 40 <= int(m.group(1)) <= 69:
+        return True
+    return False
 
-    ZZZ Outlines multiplies Input_7 by ~0.02 m internally (0.075 -> ~1.5 mm).
+
+def _is_cloth_physics_bone(bone_name):
+    low = bone_name.lower()
+    if low.startswith("bip001") or low.startswith("mhbone_"):
+        return False
+    return any(k in low for k in CLOTH_PHYSICS_BONE_KEYWORDS)
+
+
+def _is_skin_bone(bone_name):
+    low = bone_name.lower()
+    if any(k in low for k in SKIN_BONE_KEYWORDS):
+        return True
+    m = re.match(r"^mhbone_(\d{3})$", low)
+    if m and 1 <= int(m.group(1)) <= 39:
+        return True
+    return False
+
+
+def _compute_smooth_welded_normals(me, excluded_mat_indices=None):
+    """Compute position-welded smooth vertex normals on a 0.05 mm grid with -0.25 dot guard.
+
+    Follows ``outlines-cel-shading.md`` §2 exactly so UV seams never crack and opposing sides
+    of thin double-sided cloth flaps do not cancel out to zero.
     """
-    return round(float(thickness_mm) / 20.0, 5)
+    excluded_mat_indices = excluded_mat_indices or set()
+    nv = len(me.vertices)
+    v_local_n = [Vector((0.0, 0.0, 0.0)) for _ in range(nv)]
+    pos_face_normals = defaultdict(list)
+
+    pos_keys = [
+        (
+            round(v.co.x * POS_QUANT_SCALE),
+            round(v.co.y * POS_QUANT_SCALE),
+            round(v.co.z * POS_QUANT_SCALE),
+        )
+        for v in me.vertices
+    ]
+
+    for poly in me.polygons:
+        if poly.material_index in excluded_mat_indices:
+            continue
+        area = max(float(poly.area), 1e-8)
+        wn = poly.normal * area
+        for vi in poly.vertices:
+            v_local_n[vi] += wn
+            pos_face_normals[pos_keys[vi]].append(wn)
+
+    smooth_n = []
+    for vi in range(nv):
+        ln = v_local_n[vi]
+        if ln.length > 1e-10:
+            ln_unit = ln.normalized()
+        else:
+            vn = me.vertices[vi].normal
+            ln_unit = vn.normalized() if vn.length > 1e-10 else Vector((0.0, 0.0, 1.0))
+
+        acc = Vector((0.0, 0.0, 0.0))
+        for wn in pos_face_normals.get(pos_keys[vi], ()):
+            if wn.length > 1e-12 and wn.normalized().dot(ln_unit) > -0.25:
+                acc += wn
+        if acc.length > 1e-10:
+            smooth_n.append(acc.normalized())
+        else:
+            smooth_n.append(ln_unit)
+
+    return smooth_n, pos_keys
 
 
-def generate_mhw_outlines(meshes=None, thickness_mm=1.6, include_face=True):
-    """Realize MHW-ready inverted-hull outline shells from ZZZ Outlines / face_outlines GN.
+def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
+    """Classify each vertex into {face, fingers, hair, cloth, skin} and compute exact thickness (m).
 
-    Operates on clean duplicates so source meshes stay unmodified; verifies 100% skin weight
-    preservation (<= 8 weights/vert), backface culling ON, and Mod3_Mesh_ShadowFlag = 17.
+    Shared 3D positions (0.05 mm grid) average thicknesses across boundary vertices so transitions
+    stay smooth with zero seam cracks.
+    """
+    me = obj.data
+    nv = len(me.vertices)
+    obj_low = obj.name.lower()
+    mat_names = [(m.name.lower() if m else "") for m in me.materials]
+
+    # Map each vertex to its primary material name (from first polygon referencing it)
+    v_mat_name = [""] * nv
+    for poly in me.polygons:
+        mname = mat_names[poly.material_index] if poly.material_index < len(mat_names) else ""
+        for vi in poly.vertices:
+            if not v_mat_name[vi]:
+                v_mat_name[vi] = mname
+
+    vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
+    finger_vgs = {idx for idx, nm in vg_names.items() if _is_finger_bone(nm)}
+    cloth_vgs = {idx for idx, nm in vg_names.items() if _is_cloth_physics_bone(nm)}
+    skin_vgs = {idx for idx, nm in vg_names.items() if _is_skin_bone(nm)}
+
+    obj_is_hair = any(k in obj_low for k in HAIR_KEYWORDS)
+    obj_is_cloth = any(k in obj_low for k in CLOTH_MAT_OR_OBJ_KEYWORDS)
+    obj_is_skin = ("skin" in obj_low or "body" in obj_low or "limb" in obj_low) and not obj_is_cloth
+
+    zones = []
+    raw_thick_mm = []
+
+    for vi, v in enumerate(me.vertices):
+        mlow = v_mat_name[vi]
+
+        if is_face or ("face" in mlow and "shadow" not in mlow):
+            zone = "face"
+        else:
+            finger_w = sum(g.weight for g in v.groups if g.group in finger_vgs)
+            if finger_w > 0.25:
+                zone = "fingers"
+            elif obj_is_hair or any(k in mlow for k in HAIR_KEYWORDS):
+                zone = "hair"
+            else:
+                cloth_w = sum(g.weight for g in v.groups if g.group in cloth_vgs)
+                if obj_is_cloth or any(k in mlow for k in CLOTH_MAT_OR_OBJ_KEYWORDS) or cloth_w > 0.25:
+                    zone = "cloth"
+                else:
+                    skin_w = sum(g.weight for g in v.groups if g.group in skin_vgs)
+                    if obj_is_skin or "skin" in mlow or skin_w > 0.25:
+                        zone = "skin"
+                    else:
+                        zone = "cloth"
+
+        zones.append(zone)
+        raw_thick_mm.append(float(thicknesses_mm[zone]))
+
+    return zones, raw_thick_mm
+
+
+def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.00015):
+    """Identify face vertices excluded from outline shells per ``outlines-cel-shading.md`` §4A.
+
+    Combines:
+    1. Upstream ``create_face_outline_mask`` (eyes, brows, teeth, mouth materials & openings).
+    2. Blink / eyelid shape-key vertices (``|delta| > 0.15 mm``).
+    3. Eye-socket proximity (< 3.2 cm from Eye_L/Eye_R and forward-facing ``smooth_n.y < -0.15``).
+    4. Frontal nose & mouth box (``|x| < 3.0 cm``, ``eye_z-6.0 cm < z < eye_z+0.8 cm``,
+       ``y < eye_y+1.5 cm``, ``smooth_n.y < -0.30``).
+    5. Mouth interior / teeth / tongue / eye weighted vertices (> 0.25) and jaw-open morphs (> 2 mm).
+    """
+    me = face_obj.data
+    excluded = set()
+    stats = {
+        "mask_excluded": 0,
+        "blink_excluded": 0,
+        "eye_socket_excluded": 0,
+        "nose_mouth_excluded": 0,
+        "mouth_interior_excluded": 0,
+    }
+
+    # 1. Upstream create_face_outline_mask (produces 'outline_mask' color attribute)
+    try:
+        from setup_wizard.services.zzz_outline_mask_service import create_face_outline_mask
+        create_face_outline_mask(face_obj, configure_modifier=False, attribute_name="outline_mask")
+    except Exception as exc:
+        print(f"[MHW Outlines] Notice in create_face_outline_mask: {exc}")
+
+    col_attr = (
+        me.color_attributes.get("outline_mask")
+        or me.color_attributes.get("FaceOutlineMask")
+        or me.color_attributes.active_color
+    )
+    if col_attr is not None:
+        if col_attr.domain == "POINT":
+            for vi, item in enumerate(col_attr.data):
+                if item.color[0] < 0.5:
+                    excluded.add(vi)
+                    stats["mask_excluded"] += 1
+        elif col_attr.domain == "CORNER":
+            seen_masked = set()
+            for loop in me.loops:
+                if col_attr.data[loop.index].color[0] < 0.5:
+                    seen_masked.add(loop.vertex_index)
+            excluded.update(seen_masked)
+            stats["mask_excluded"] = len(seen_masked)
+
+    # 2. Blink / eyelid shape-key morph vertices (> 0.15 mm)
+    blink_verts = set()
+    jaw_verts = set()
+    if me.shape_keys and me.shape_keys.key_blocks:
+        basis = me.shape_keys.key_blocks[0]
+        blink_keys = [
+            kb for kb in me.shape_keys.key_blocks[1:]
+            if any(k in kb.name.lower() for k in ("blink", "close", "wink", "まばたき", "ウィンク", "半闭", "eye_close"))
+        ]
+        for kb in blink_keys:
+            for vi, (p, b) in enumerate(zip(kb.data, basis.data)):
+                if (p.co - b.co).length > blink_threshold_m:
+                    blink_verts.add(vi)
+
+        jaw_keys = [
+            kb for kb in me.shape_keys.key_blocks[1:]
+            if any(k in kb.name.lower() for k in ("mouth", "jaw", "open", "aa", "あ", "口", "smile", "grin"))
+        ]
+        for kb in jaw_keys:
+            for vi, (p, b) in enumerate(zip(kb.data, basis.data)):
+                if (p.co - b.co).length > 0.002:
+                    jaw_verts.add(vi)
+
+    excluded.update(blink_verts)
+    stats["blink_excluded"] = len(blink_verts)
+
+    # Locate eye centers from armature bones (Eye_L / Eye_R / L_eye / R_eye) in object space
+    arm = _find_armature(face_obj)
+    eye_centers = []
+    if arm is not None:
+        inv_obj = face_obj.matrix_world.inverted()
+        for b in arm.data.bones:
+            bl = b.name.lower()
+            if (
+                bl in ("eye_l", "eye_r", "l_eye", "r_eye", "bip001_eye_l", "bip001_eye_r")
+                or (("eye" in bl) and not any(k in bl for k in ("brow", "lid", "lash", "shadow", "target", "ctrl")))
+            ):
+                world_pos = arm.matrix_world @ b.head_local
+                eye_centers.append(inv_obj @ world_pos)
+
+    if eye_centers:
+        eye_y = sum(c.y for c in eye_centers) / len(eye_centers)
+        eye_z = sum(c.z for c in eye_centers) / len(eye_centers)
+
+        # 3. Eye-socket proximity (< 3.2 cm & forward-facing)
+        for vi, v in enumerate(me.vertices):
+            sn = smooth_n[vi]
+            if sn.y < -0.15 and any((v.co - ec).length < 0.032 for ec in eye_centers):
+                if vi not in excluded:
+                    stats["eye_socket_excluded"] += 1
+                excluded.add(vi)
+
+        # 4. Frontal nose & mouth zone
+        for vi, v in enumerate(me.vertices):
+            sn = smooth_n[vi]
+            if (
+                abs(v.co.x) < 0.030
+                and (eye_z - 0.060) < v.co.z < (eye_z + 0.008)
+                and v.co.y < (eye_y + 0.015)
+                and sn.y < -0.30
+            ):
+                if vi not in excluded:
+                    stats["nose_mouth_excluded"] += 1
+                excluded.add(vi)
+
+        # 5b. Jaw-open morph vertices inside mouth box
+        for vi in jaw_verts:
+            v = me.vertices[vi]
+            if (
+                abs(v.co.x) < 0.032
+                and (eye_z - 0.068) < v.co.z < (eye_z - 0.015)
+                and v.co.y > (eye_y - 0.035)
+            ):
+                if vi not in excluded:
+                    stats["mouth_interior_excluded"] += 1
+                excluded.add(vi)
+
+    # 5a. Mouth interior / teeth / tongue / eye weighted vertices (> 0.25)
+    interior_vgs = {
+        vg.index for vg in face_obj.vertex_groups
+        if any(k in vg.name.lower() for k in ("teeth", "tooth", "tongue", "eye_l", "eye_r", "l_eye", "r_eye", "mouth_"))
+        and not any(k in vg.name.lower() for k in ("brow", "lid", "lash", "head", "neck"))
+    }
+    if interior_vgs:
+        for vi, v in enumerate(me.vertices):
+            if any(g.group in interior_vgs and g.weight > 0.25 for g in v.groups):
+                if vi not in excluded:
+                    stats["mouth_interior_excluded"] += 1
+                excluded.add(vi)
+
+    return excluded, stats
+
+
+def generate_mhw_outlines(
+    meshes=None,
+    thickness_cloth_mm=None,
+    thickness_hair_mm=None,
+    thickness_skin_mm=None,
+    thickness_face_mm=None,
+    thickness_fingers_mm=None,
+    thickness_mm=None,
+    include_face=True,
+):
+    """Generate exact metric smooth position-welded MHW inverted-hull outline shells.
+
+    Operates on clean duplicates so source meshes stay unmodified; applies calibrated per-surface
+    thicknesses in meters (cloth/hair 1.85 mm, skin 1.50 mm, face 1.30 mm, fingers 1.00 mm),
+    flips triangle winding, enforces backface culling ON and ``Mod3_Mesh_ShadowFlag = 17``,
+    and preserves 100% skin weights (<= 8 weights/vert).
     """
     _ensure_object_mode()
-    from setup_wizard.utils.modifier_utils import set_modifier_property
+
+    # Resolve per-surface thicknesses (explicit args > scene mhw_mode_props > calibrated defaults)
+    props = getattr(bpy.context.scene, "mhw_mode_props", None)
+    default_cloth = (
+        float(thickness_cloth_mm) if thickness_cloth_mm is not None else
+        (float(thickness_mm) if thickness_mm is not None else
+         (float(props.outline_thickness_cloth_mm) if props and hasattr(props, "outline_thickness_cloth_mm")
+          else DEFAULT_THICKNESS_MM["cloth"]))
+    )
+    thicknesses_mm = {
+        "cloth": default_cloth,
+        "hair": (
+            float(thickness_hair_mm) if thickness_hair_mm is not None else
+            (float(props.outline_thickness_hair_mm) if props and hasattr(props, "outline_thickness_hair_mm")
+             else DEFAULT_THICKNESS_MM["hair"])
+        ),
+        "skin": (
+            float(thickness_skin_mm) if thickness_skin_mm is not None else
+            (float(props.outline_thickness_skin_mm) if props and hasattr(props, "outline_thickness_skin_mm")
+             else DEFAULT_THICKNESS_MM["skin"])
+        ),
+        "face": (
+            float(thickness_face_mm) if thickness_face_mm is not None else
+            (float(props.outline_thickness_face_mm) if props and hasattr(props, "outline_thickness_face_mm")
+             else DEFAULT_THICKNESS_MM["face"])
+        ),
+        "fingers": (
+            float(thickness_fingers_mm) if thickness_fingers_mm is not None else
+            (float(props.outline_thickness_fingers_mm) if props and hasattr(props, "outline_thickness_fingers_mm")
+             else DEFAULT_THICKNESS_MM["fingers"])
+        ),
+    }
 
     if meshes is None:
         meshes = [
@@ -154,10 +504,9 @@ def generate_mhw_outlines(meshes=None, thickness_mm=1.6, include_face=True):
             and not o.name.endswith("_InnerLining")
         ]
 
-    body_ng = _ensure_realized_outline_node_group("ZZZ Outlines")
-    face_ng = _ensure_realized_outline_node_group("face_outlines") if include_face else None
-
     created_outlines = []
+    zone_displacements_mm = defaultdict(list)
+
     for obj in list(meshes):
         if obj.type != "MESH" or not obj.data or len(obj.data.polygons) == 0:
             continue
@@ -175,124 +524,112 @@ def generate_mhw_outlines(meshes=None, thickness_mm=1.6, include_face=True):
             if old_me and old_me.users == 0:
                 bpy.data.meshes.remove(old_me)
 
-        # Pick calibrated MHW thickness per surface class (mhw-textures-paint/SKILL.md §3)
-        part_mm = min(thickness_mm, 1.3) if is_face else (thickness_mm if "hair" in low else thickness_mm)
-        gn_val = _thickness_mm_to_zzz_gn_value(part_mm)
-
-        # Create clean working copy to apply GN without mutating the source mesh
+        # Create clean working copy so source mesh stays untouched
         dup = obj.copy()
         dup.data = obj.data.copy()
         dup.name = out_name
         for col in obj.users_collection:
             col.objects.link(dup)
 
-        # Clear shape keys on the outline shell (outline shells export as static-rest skinned meshes)
-        if dup.data.shape_keys:
-            bpy.ops.object.select_all(action="DESELECT")
-            dup.select_set(True)
-            bpy.context.view_layer.objects.active = dup
-            # Mask blink-morph verts BEFORE clearing shape keys on face outline
-            blink_masked = 0
-            if is_face:
-                try:
-                    from setup_wizard.services.zzz_outline_mask_service import create_face_outline_mask
-                    create_face_outline_mask(dup, configure_modifier=False)
-                except Exception as exc:
-                    print(f"[MHW Outlines] Notice in create_face_outline_mask: {exc}")
-                blink_masked = _mask_blink_morph_verts_in_face_mask(dup)
-            bpy.ops.object.shape_key_remove(all=True, apply_mix=False)
-        else:
-            blink_masked = 0
-            if is_face:
-                try:
-                    from setup_wizard.services.zzz_outline_mask_service import create_face_outline_mask
-                    create_face_outline_mask(dup, configure_modifier=False)
-                except Exception as exc:
-                    print(f"[MHW Outlines] Notice in create_face_outline_mask: {exc}")
-
-        # Strip non-Armature modifiers from duplicate
+        # Strip non-Armature modifiers from outline shell
         for m in list(dup.modifiers):
             if m.type != "ARMATURE":
                 dup.modifiers.remove(m)
 
-        part_tag = "Face" if is_face else ("Hair" if "hair" in low else "Body")
-        ol_mat = _get_or_create_outline_material(f"MHW_Out{part_tag}")
-        src_mats = [s.material for s in dup.material_slots if s.material]
-        dup.data.materials.append(ol_mat)
+        me = dup.data
+        excluded_mat_indices = {
+            idx for idx, m in enumerate(me.materials)
+            if m and any(k in m.name.lower() for k in EXCLUDED_ALPHA_CARD_KEYWORDS)
+        }
 
-        ng = face_ng if (is_face and face_ng) else body_ng
-        mod = dup.modifiers.new("MHW_Outlines", "NODES")
-        mod.node_group = ng
+        # 1. Compute smooth position-welded normals (0.05 mm grid, -0.25 dot guard)
+        smooth_n, pos_keys = _compute_smooth_welded_normals(me, excluded_mat_indices=excluded_mat_indices)
 
-        # Wire sockets: Base Geometry = False so ONLY the inverted-hull outline shell is generated!
-        set_modifier_property(mod, "Base Geometry", False)
-        set_modifier_property(mod, "Input_12", False)
-        set_modifier_property(mod, "Screen Space", False)
-        set_modifier_property(mod, "Input_6", False)
-        set_modifier_property(mod, "Outline Thickness", gn_val)
-        set_modifier_property(mod, "Input_7", gn_val)
+        # 2. Classify per-vertex zones & average thickness on shared 3D boundary positions
+        zones, raw_thick_mm = _classify_vertex_zones(dup, thicknesses_mm, is_face=is_face)
+        pos_thick_acc = defaultdict(list)
+        for pk, t_mm in zip(pos_keys, raw_thick_mm):
+            pos_thick_acc[pk].append(t_mm)
+        pos_avg_mm = {pk: sum(vals) / len(vals) for pk, vals in pos_thick_acc.items()}
+        final_thick_mm = [pos_avg_mm[pk] for pk in pos_keys]
 
+        # 3. Collect face exclusions BEFORE removing shape keys
+        excluded_verts = set()
+        face_excl_stats = {}
         if is_face:
-            set_modifier_property(mod, "Use Vertex Colors?", True)
-            set_modifier_property(mod, "Input_13", True)
-            mask_attr = "FaceOutlineMask" if dup.data.color_attributes.get("FaceOutlineMask") else (
-                dup.data.color_attributes[0].name if dup.data.color_attributes else ""
-            )
-            if mask_attr:
-                set_modifier_property(mod, "Input_3_use_attribute", 1)
-                set_modifier_property(mod, "Input_3_attribute_name", mask_attr)
-                set_modifier_property(mod, "Vertex Colors_use_attribute", 1)
-                set_modifier_property(mod, "Vertex Colors_attribute_name", mask_attr)
-        else:
-            set_modifier_property(mod, "Use Vertex Colors?", False)
-            set_modifier_property(mod, "Input_13", False)
+            excluded_verts, face_excl_stats = _collect_face_excluded_vertices(dup, smooth_n)
 
-        # Bind all source material slots on this object to the outline material across available material mask pairs
-        mask_pairs = [
-            ("Hair", "Hair Outline", "Input_10", "Input_5"),
-            ("Body", "Body Outline", "Input_11", "Input_9"),
-            ("Face", "Face Outline", "Input_14", "Input_15"),
-            ("Dress", "Dress Outline", "Input_18", "Input_19"),
-            ("Dress 2", "Dress 2 Outline", "Input_24", "Input_25"),
-            ("Body3/Leg", "Body3/Leg Outline", "Socket_0", "Socket_1"),
-            ("Other", "Other Outline", "Input_26", "Input_27"),
-        ]
-        for idx, smat in enumerate(src_mats[:len(mask_pairs)]):
-            n_src, n_ol, id_src, id_ol = mask_pairs[idx]
-            set_modifier_property(mod, n_src, smat)
-            set_modifier_property(mod, id_src, smat)
-            set_modifier_property(mod, n_ol, ol_mat)
-            set_modifier_property(mod, id_ol, ol_mat)
+        # 4. Extrude every vertex outward along its smooth welded normal by exact metric thickness (m)
+        #    (Also shift any shape keys per outlines-cel-shading.md §2 before clearing on static shell)
+        src_coords = [v.co.copy() for v in me.vertices]
+        for vi, v in enumerate(me.vertices):
+            delta = smooth_n[vi] * (final_thick_mm[vi] * 0.001)
+            v.co += delta
+            if me.shape_keys and me.shape_keys.key_blocks:
+                for kb in me.shape_keys.key_blocks:
+                    kb.data[vi].co += delta
 
-        # Apply GN modifier at index 0 (above Armature) so rest pose & skin weights stay intact
-        bpy.ops.object.select_all(action="DESELECT")
-        dup.select_set(True)
-        bpy.context.view_layer.objects.active = dup
-        bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
+        # Remove shape keys from outline shell (static-rest skinned shell)
+        if me.shape_keys:
+            bpy.ops.object.select_all(action="DESELECT")
+            dup.select_set(True)
+            bpy.context.view_layer.objects.active = dup
+            bpy.ops.object.shape_key_remove(all=True, apply_mix=False)
 
-        try:
-            bpy.ops.object.modifier_apply(modifier=mod.name)
-        except Exception as exc:
-            bpy.data.objects.remove(dup, do_unlink=True)
-            created_outlines.append({"source_mesh": obj.name, "error": str(exc)})
-            continue
+        # Remove temporary non-bone mask vertex group created by create_face_outline_mask
+        for mask_vg_name in ("outline_mask_weights", "outline_mask"):
+            mvg = dup.vertex_groups.get(mask_vg_name)
+            if mvg is not None:
+                dup.vertex_groups.remove(mvg)
 
-        # Keep only polygons carrying ol_mat (in case Base Geometry fallback leaked any)
-        ol_slot_idx = next((i for i, m in enumerate(dup.data.materials) if m == ol_mat), -1)
-        if ol_slot_idx >= 0 and len(dup.data.materials) > 1:
-            bm = bmesh.new()
-            bm.from_mesh(dup.data)
-            del_f = [f for f in bm.faces if f.material_index != ol_slot_idx]
-            if del_f:
-                bmesh.ops.delete(bm, geom=del_f, context="FACES")
-            bm.to_mesh(dup.data)
-            bm.free()
+        # 5. Delete excluded polygons (alpha cards + face interior exclusions), flip winding, clean loose verts
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bm.verts.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
 
-        dup.data.materials.clear()
-        dup.data.materials.append(ol_mat)
+        orig_idx_layer = bm.verts.layers.int.new("_tmp_orig_vi")
+        for vi, bv in enumerate(bm.verts):
+            bv[orig_idx_layer] = vi
 
-        # Clean to 1 UV map (UV0) and set MHW no-shadow flag
-        uvs = dup.data.uv_layers
+        del_faces = []
+        for f in bm.faces:
+            if f.material_index in excluded_mat_indices:
+                del_faces.append(f)
+            elif excluded_verts and any(bv[orig_idx_layer] in excluded_verts for bv in f.verts):
+                del_faces.append(f)
+        if del_faces:
+            bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+
+        loose_v = [bv for bv in bm.verts if not bv.link_faces]
+        if loose_v:
+            bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
+
+        # Flip triangle winding so front faces point inward (backface-culled inverted hull)
+        if bm.faces:
+            bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+
+        # Record exact surviving vertex-to-parent displacement per zone before writing mesh
+        mesh_zone_counts = defaultdict(int)
+        for bv in bm.verts:
+            orig_vi = bv[orig_idx_layer]
+            z = zones[orig_vi]
+            mesh_zone_counts[z] += 1
+            disp_mm = (bv.co - src_coords[orig_vi]).length * 1000.0
+            zone_displacements_mm[z].append(disp_mm)
+
+        bm.verts.layers.int.remove(orig_idx_layer)
+        bm.to_mesh(me)
+        bm.free()
+
+        # Assign single matte dark-ink backface-culled outline material
+        part_tag = "Face" if is_face else ("Hair" if any(k in low for k in HAIR_KEYWORDS) else "Body")
+        ol_mat = _get_or_create_outline_material(f"MHW_Out{part_tag}")
+        me.materials.clear()
+        me.materials.append(ol_mat)
+
+        # Clean to 1 UV map (UV0) and remove color mask attributes
+        uvs = me.uv_layers
         if len(uvs) > 1:
             for uv in list(uvs)[1:]:
                 uvs.remove(uv)
@@ -301,41 +638,53 @@ def generate_mhw_outlines(meshes=None, thickness_mm=1.6, include_face=True):
         elif len(uvs) == 0:
             uvs.new(name="UV0")
 
-        # Remove shader-mask color attributes from realized outline shell
-        while dup.data.color_attributes:
-            dup.data.color_attributes.remove(dup.data.color_attributes[0])
+        while me.color_attributes:
+            me.color_attributes.remove(me.color_attributes[0])
 
-        # Clean any stray loose vertices left by GN Delete Geometry
-        bm_clean = bmesh.new()
-        bm_clean.from_mesh(dup.data)
-        loose_v = [v for v in bm_clean.verts if not v.link_faces]
-        if loose_v:
-            bmesh.ops.delete(bm_clean, geom=loose_v, context="VERTS")
-            bm_clean.to_mesh(dup.data)
-        bm_clean.free()
-
+        # Disable shadow casting on outline shell (MHW ShadowFlag = 17 + Blender preview parity)
         dup["Mod3_Mesh_ShadowFlag"] = 17
-        dup.data.update()
+        if hasattr(dup, "visible_shadow"):
+            dup.visible_shadow = False
+        me.update()
 
-        nv = len(dup.data.vertices)
-        nt = sum(max(0, len(p.vertices) - 2) for p in dup.data.polygons)
-        weighted_v = sum(1 for v in dup.data.vertices if any(g.weight > 1e-5 for g in v.groups))
-        max_w = max((len([g for g in v.groups if g.weight > 1e-5]) for v in dup.data.vertices), default=0)
+        nv = len(me.vertices)
+        nt = sum(max(0, len(p.vertices) - 2) for p in me.polygons)
+        weighted_v = sum(1 for v in me.vertices if any(g.weight > 1e-5 for g in v.groups))
+        max_w = max((len([g for g in v.groups if g.weight > 1e-5]) for v in me.vertices), default=0)
 
         created_outlines.append({
             "source_mesh": obj.name,
             "outline_mesh": dup.name,
-            "thickness_mm": part_mm,
+            "zone_vertex_counts": dict(mesh_zone_counts),
             "vertices": nv,
             "triangles": nt,
             "weighted_vertices": weighted_v,
             "weight_preservation_pct": round(weighted_v / nv * 100.0, 2) if nv else 0.0,
             "max_weights_per_vert": max_w,
-            "blink_verts_masked": blink_masked,
+            "blink_verts_masked": face_excl_stats.get("blink_excluded", 0),
+            "face_exclusions": face_excl_stats,
             "shadow_flag": dup["Mod3_Mesh_ShadowFlag"],
         })
 
+    # Per-zone exact displacement summary (mm)
+    zone_summary_mm = {}
+    for z, vals in sorted(zone_displacements_mm.items()):
+        if not vals:
+            continue
+        s = sorted(vals)
+        n = len(s)
+        med = s[n // 2] if (n % 2 == 1) else 0.5 * (s[n // 2 - 1] + s[n // 2])
+        zone_summary_mm[z] = {
+            "target_mm": thicknesses_mm[z],
+            "vertices": n,
+            "min_mm": round(s[0], 4),
+            "median_mm": round(med, 4),
+            "max_mm": round(s[-1], 4),
+        }
+
     return {
+        "thicknesses_mm": thicknesses_mm,
+        "zone_displacement_mm": zone_summary_mm,
         "created_outlines": created_outlines,
         "total_outline_triangles": sum(item.get("triangles", 0) for item in created_outlines),
     }
