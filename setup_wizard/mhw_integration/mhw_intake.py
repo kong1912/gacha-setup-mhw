@@ -5,28 +5,10 @@ Pure Blender bpy + bmesh + mathutils (zero external pip dependencies).
 
 import os
 import re
-import tempfile
 import bpy
-import bmesh
 from mathutils import Matrix
 
-
-STENCIL_MESH_KEYWORDS = (
-    "hairshadow",
-    "effectmesh",
-    "eyestar",
-    "_ol",
-    "damage",
-    "_het",
-    "_heta",
-    "_fs",
-)
-
-PROP_MESH_KEYWORDS = (
-    "weapon",
-    "_pet",
-    "pet_",
-)
+from .mhw_names import is_junk_mesh
 
 
 def _ensure_object_mode():
@@ -152,30 +134,6 @@ def import_zzz_for_mhw(filepath, context=None, clear_scene_first=False):
     }
 
 
-def _is_junk_mesh(obj, delete_weapons_and_pets=True):
-    low = obj.name.lower()
-    # Strictly protect our own generated MHW inverted-hull outline shells
-    if low.startswith("mhw_outline_"):
-        return False
-    base = re.sub(r"\.\d{3}$", "", low)
-    if (
-        base == "outline"
-        or base.endswith("_outline")
-        or base.endswith("outline")
-        or base.endswith("_ol")
-        or re.search(r"(?:^|[_\s.-])outline(?:$|[_\s.\d])", base)
-    ):
-        return True
-    if any(kw in low for kw in STENCIL_MESH_KEYWORDS):
-        return True
-    if re.search(r"(?:^|[_.\s])fx(?:$|[_.\s\d])", low):
-        return True
-    if delete_weapons_and_pets:
-        if "weapon" in low or low.endswith("_pet") or "_pet." in low or low == "pet":
-            return True
-    return False
-
-
 def prune_unused_bones(armature, meshes, extra_prefixes=("bn_weapon", "bn_katana", "bn_scabbard", "bn_pet", "bn_outline")):
     """Remove unweighted weapon/pet/duplicate (.001) bones while keeping all ancestors of weighted bones."""
     if armature is None or armature.type != "ARMATURE":
@@ -276,7 +234,7 @@ def delete_junk_and_stencil_meshes(armature=None, meshes=None, delete_weapons_an
     for obj in list(meshes):
         if obj.name not in bpy.data.objects:
             continue
-        if _is_junk_mesh(obj, delete_weapons_and_pets=delete_weapons_and_pets):
+        if is_junk_mesh(obj.name, props_too=delete_weapons_and_pets):
             deleted_meshes.append(obj.name)
             me = obj.data
             bpy.data.objects.remove(obj, do_unlink=True)

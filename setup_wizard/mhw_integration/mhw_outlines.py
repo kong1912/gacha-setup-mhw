@@ -25,6 +25,8 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
+from .mhw_names import has_word, is_finger_bone, mhbone_id
+
 PARENT_VERT_ATTR_NAME = "mhw_parent_vert_idx"
 
 # Default calibrated MHW per-surface thicknesses in millimeters (outlines-cel-shading.md §3)
@@ -38,16 +40,6 @@ DEFAULT_THICKNESS_MM = {
 
 # Quantization grid: 1 / 0.00005 m = 20000 steps per meter (0.05 mm grid)
 POS_QUANT_SCALE = 20000.0
-
-FINGER_BONE_KEYWORDS = (
-    "thumb",
-    "index",
-    "middle",
-    "ring",
-    "pinky",
-    "finger",
-    "指",
-)
 
 HAIR_KEYWORDS = (
     "hair",
@@ -100,9 +92,6 @@ CLOTH_PHYSICS_BONE_KEYWORDS = (
     "scarf",
     "apron",
     "belt",
-    "pds_",
-    "ld_",
-    "q_",
 )
 
 SKIN_BONE_KEYWORDS = (
@@ -172,32 +161,24 @@ def _find_armature(obj):
     return next((o for o in bpy.context.scene.objects if o.type == "ARMATURE"), None)
 
 
-def _is_finger_bone(bone_name):
-    low = bone_name.lower()
-    if any(k in low for k in FINGER_BONE_KEYWORDS):
-        return True
-    # MHW standard finger bone range: MhBone_040 .. MhBone_069
-    m = re.match(r"^mhbone_(\d{3})$", low)
-    if m and 40 <= int(m.group(1)) <= 69:
-        return True
-    return False
+def _is_hair_name(name):
+    return "hair" in (name or "").lower() or has_word(name, HAIR_KEYWORDS)
 
 
 def _is_cloth_physics_bone(bone_name):
     low = bone_name.lower()
-    if low.startswith("bip001") or low.startswith("mhbone_"):
+    if low.startswith("bip001") or mhbone_id(bone_name) is not None:
         return False
+    if re.search(r"(?:^|[^a-z])(?:pds|ld|q)_", low):  # HJT cloth chain prefixes
+        return True
     return any(k in low for k in CLOTH_PHYSICS_BONE_KEYWORDS)
 
 
 def _is_skin_bone(bone_name):
-    low = bone_name.lower()
-    if any(k in low for k in SKIN_BONE_KEYWORDS):
-        return True
-    m = re.match(r"^mhbone_(\d{3})$", low)
-    if m and 1 <= int(m.group(1)) <= 39:
-        return True
-    return False
+    num = mhbone_id(bone_name)
+    if num is not None:
+        return 1 <= num <= 69 and not is_finger_bone(bone_name)
+    return any(k in bone_name.lower() for k in SKIN_BONE_KEYWORDS)
 
 
 def _compute_smooth_welded_normals(me, excluded_mat_indices=None):
@@ -259,7 +240,7 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
     me = obj.data
     nv = len(me.vertices)
     obj_low = obj.name.lower()
-    mat_names = [(m.name.lower() if m else "") for m in me.materials]
+    mat_names = [(m.name if m else "") for m in me.materials]
 
     # Map each vertex to its primary material name (from first polygon referencing it)
     v_mat_name = [""] * nv
@@ -270,11 +251,11 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
                 v_mat_name[vi] = mname
 
     vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
-    finger_vgs = {idx for idx, nm in vg_names.items() if _is_finger_bone(nm)}
+    finger_vgs = {idx for idx, nm in vg_names.items() if is_finger_bone(nm)}
     cloth_vgs = {idx for idx, nm in vg_names.items() if _is_cloth_physics_bone(nm)}
     skin_vgs = {idx for idx, nm in vg_names.items() if _is_skin_bone(nm)}
 
-    obj_is_hair = any(k in obj_low for k in HAIR_KEYWORDS)
+    obj_is_hair = _is_hair_name(obj.name)
     obj_is_cloth = any(k in obj_low for k in CLOTH_MAT_OR_OBJ_KEYWORDS)
     obj_is_skin = ("skin" in obj_low or "body" in obj_low or "limb" in obj_low) and not obj_is_cloth
 
@@ -282,7 +263,7 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
     raw_thick_mm = []
 
     for vi, v in enumerate(me.vertices):
-        mlow = v_mat_name[vi]
+        mlow = v_mat_name[vi].lower()
 
         if is_face or ("face" in mlow and "shadow" not in mlow):
             zone = "face"
@@ -290,7 +271,7 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
             finger_w = sum(g.weight for g in v.groups if g.group in finger_vgs)
             if finger_w > 0.25:
                 zone = "fingers"
-            elif obj_is_hair or any(k in mlow for k in HAIR_KEYWORDS):
+            elif obj_is_hair or _is_hair_name(v_mat_name[vi]):
                 zone = "hair"
             else:
                 cloth_w = sum(g.weight for g in v.groups if g.group in cloth_vgs)
@@ -637,7 +618,7 @@ def generate_mhw_outlines(
         dup["mhw_outline_source_mesh"] = obj.name
 
         # Assign single matte dark-ink backface-culled outline material
-        part_tag = "Face" if is_face else ("Hair" if any(k in low for k in HAIR_KEYWORDS) else "Body")
+        part_tag = "Face" if is_face else ("Hair" if _is_hair_name(obj.name) else "Body")
         ol_mat = _get_or_create_outline_material(f"MHW_Out{part_tag}")
         me.materials.clear()
         me.materials.append(ol_mat)

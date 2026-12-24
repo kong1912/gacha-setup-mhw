@@ -15,26 +15,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+
+from .mhw_names import has_word, is_junk_mesh
 
 # MHW hard engine caps (verified in mhw-toolchain & mhw-physics)
 MHW_MAX_BONES_PER_MOD3 = 255
 MHW_MAX_WEIGHTS_PER_VERT = 8
 MHW_MAX_VERTS_PER_SUBMESH = 65535
-
-# Junk / stencil / prop mesh name patterns that should be removed before armor export
-JUNK_MESH_PATTERNS = (
-    r"hairshadow",
-    r"(^|[_\s])fx($|[_\s\d])",
-    r"effectmesh",
-    r"eyestar",
-    r"weapon",
-    r"(^|[_\s])pet($|[_\s\d])",
-    r"_ol($|[_\.])",
-    r"damage",
-    r"_het($|[_\.])",
-    r"_fs($|[_\.])",
-)
 
 # Physics / cloth bone patterns for Miyabi-class rig trap checks
 CLOTH_CHAIN_PATTERNS = ("majia", "coat", "jacket", "cape", "haori", "furisode", "ribbon", "cloth", "sash")
@@ -42,7 +29,7 @@ SKIRT_CHAIN_PATTERNS = ("skirt", "q_")
 BREAST_BONE_PATTERNS = ("chest_l", "chest_r", "breast", "boob", "胸", "乳")
 SPINE_BONE_PATTERNS = ("spine", "上半身")
 PHYSICS_BONE_PATTERNS = (
-    "hair", "ear", "skirt", "majia", "furisode", "sleeve", "pds_", "ld_",
+    "hair", "skirt", "majia", "furisode", "sleeve", "pds_", "ld_",
     "ctr_", "ribbon", "cape", "coat", "tail", "tassel", "chain", "cloth", "q_",
 )
 
@@ -57,28 +44,11 @@ def _ensure_object_mode() -> None:
         pass
 
 
-def _is_junk_mesh_name(name: str) -> bool:
-    nl = name.lower()
-    # Strictly protect our own generated MHW inverted-hull outline shells
-    if nl.startswith("mhw_outline_"):
-        return False
-    base = re.sub(r"\.\d{3}$", "", nl)
-    if (
-        base == "outline"
-        or base.endswith("_outline")
-        or base.endswith("outline")
-        or base.endswith("_ol")
-        or re.search(r"(?:^|[_\s.-])outline(?:$|[_\s.\d])", base)
-    ):
-        return True
-    return any(re.search(pat, nl) for pat in JUNK_MESH_PATTERNS)
-
-
 def _is_physics_bone_name(name: str) -> bool:
     nl = name.lower()
     if nl.startswith("bip001") or nl.startswith("mhbone_"):
         return False
-    return any(k in nl for k in PHYSICS_BONE_PATTERNS)
+    return any(k in nl for k in PHYSICS_BONE_PATTERNS) or has_word(name, ("ear",))
 
 
 def _find_bone_by_candidates(bone_map: Dict[str, Any], candidates: Sequence[str]) -> Optional[str]:
@@ -147,7 +117,7 @@ def audit_mhw_readiness(
     else:
         all_scene_meshes = [o for o in meshes if o is not None and o.type == "MESH"]
 
-    junk_meshes = [o.name for o in all_scene_meshes if _is_junk_mesh_name(o.name)]
+    junk_meshes = [o.name for o in all_scene_meshes if is_junk_mesh(o.name)]
     active_meshes = (
         [o for o in all_scene_meshes if o.name not in junk_meshes]
         if exclude_junk_from_counts
