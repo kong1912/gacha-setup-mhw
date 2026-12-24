@@ -1,4 +1,4 @@
-"""MHW: Iceborne intake, stencil/prop deletion, eyeshadow removal, UV cleanup, and transform baking.
+"""MHW: Iceborne intake for every supported game: import, stencil/prop deletion, UV cleanup, transform baking.
 
 Pure Blender bpy + bmesh + mathutils (zero external pip dependencies).
 """
@@ -23,27 +23,78 @@ def _ensure_object_mode():
             pass
 
 
-def _find_fbx_in_dir(directory):
-    candidates = []
+def _find_models(directory):
+    """All model files of a folder, biggest first."""
+    found = []
     for root, dirs, files in os.walk(directory):
         dirs[:] = [d for d in dirs if d != "__MACOSX" and not d.startswith(".")]
         for fn in files:
-            if fn.startswith("._") or fn.startswith("."):
-                continue
-            if fn.lower().endswith(".fbx"):
+            if not fn.startswith(".") and fn.lower().endswith((".fbx", ".uemodel")):
                 full = os.path.join(root, fn)
-                candidates.append((os.path.getsize(full), full))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    return candidates[0][1]
+                found.append((os.path.getsize(full), full))
+    return [path for _, path in sorted(found, reverse=True)]
 
 
-def import_zzz_for_mhw(filepath, context=None, clear_scene_first=False):
-    """Import a ZZZ character (.zip, .7z, folder, or .fbx) without Rigify conversion.
+def _resolve_input(filepath):
+    """``(model files, biggest first; folder with the textures and materials)`` of a .zip, .7z, folder or file."""
+    from setup_wizard.utils.archive_extractor import extract_character_archive, is_archive_file
 
-    Returns dict with armature, meshes, fbx_path, source_dir, bind_pose_restored.
+    path = os.path.abspath(bpy.path.abspath(filepath))
+    if is_archive_file(path):
+        path, _ = extract_character_archive(path)
+    if os.path.isdir(path):
+        models = _find_models(path)
+        if not models:
+            raise FileNotFoundError(f"No .fbx or .uemodel model found in {filepath}")
+        return models, path
+    if os.path.isfile(path) and path.lower().endswith((".fbx", ".uemodel")):
+        folder = os.path.dirname(path)
+        has_json = any(f.lower().endswith(".json") for _, _, files in os.walk(folder) for f in files)
+        return [path], folder if has_json else os.path.dirname(folder)
+    raise ValueError(f"Unsupported model path: {filepath}")
+
+
+def _import_model(context, models, game, source_dir):
+    """Import the character: one FBX, or all parts of an Unreal pack."""
+    if models[0].lower().endswith(".fbx"):
+        res = bpy.ops.import_scene.fbx(filepath=models[0])
+        if res != {"FINISHED"}:
+            raise RuntimeError(f"FBX import failed for {models[0]}: {res}")
+        return [models[0]]
+
+    from setup_wizard import genshin_import_character_model as upstream
+
+    parts = [m for m in models if m.lower().endswith(".uemodel")]
+    lod0 = [m for m in parts if not re.search(r"_lod[1-9]", os.path.basename(m), re.I)]
+    parts = [m for m in lod0 or parts if not re.search(r"weapon", os.path.basename(m), re.I)] or parts
+    if game == "WUTHERING_WAVES":  # extra files are other outfits, except for a few characters upstream knows
+        upstream._import_wuwa_uemodels_with_profiles(context, source_dir, parts[0])
+        return [parts[0]]
+    for path in parts:
+        upstream._import_wuwa_uemodel(context, path)
+    return parts
+
+
+def _clear_pose(context, armature):
+    """Drop the idle animation some packs are saved in, so the model stands in the pose it was skinned in."""
+    moved = 0
+    armature.animation_data_clear()
+    for pb in armature.pose.bones:
+        if any(abs(pb.matrix_basis[r][c] - (r == c)) > 1e-4 for r in range(3) for c in range(4)):
+            moved += 1
+        pb.matrix_basis = Matrix.Identity(4)
+    context.view_layer.update()
+    return moved
+
+
+def import_character_for_mhw(filepath, context=None, clear_scene_first=False):
+    """Import a character of any supported game (.zip, .7z, folder, .fbx or .uemodel) with its game skeleton.
+
+    Returns dict with armature, meshes, model_path, source_dir, game, bind_pose_restored, pose_bones_cleared.
     """
+    from .mhw_materials import load_material_metadata
+    from .mhw_parts import bind_rigid_meshes, game_of
+
     if context is None:
         context = bpy.context
     _ensure_object_mode()
@@ -52,60 +103,46 @@ def import_zzz_for_mhw(filepath, context=None, clear_scene_first=False):
         for obj in list(bpy.data.objects):
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    resolved = os.path.abspath(bpy.path.abspath(filepath))
-    fbx_path = None
-    source_dir = None
-
-    from setup_wizard.utils.archive_extractor import (
-        is_archive_file,
-        extract_character_archive,
-        find_character_root_and_model,
-    )
-
-    if is_archive_file(resolved):
-        source_dir, model_path = extract_character_archive(resolved)
-        if model_path and model_path.lower().endswith(".fbx"):
-            fbx_path = model_path
-        elif source_dir:
-            fbx_path = _find_fbx_in_dir(source_dir)
-    elif os.path.isdir(resolved):
-        source_dir = resolved
-        fbx_path = _find_fbx_in_dir(resolved)
-    elif os.path.isfile(resolved) and resolved.lower().endswith(".fbx"):
-        fbx_path = resolved
-        source_dir = os.path.dirname(resolved)
-    else:
-        raise ValueError(f"Unsupported ZZZ input path: {filepath}")
-
-    if not fbx_path or not os.path.isfile(fbx_path):
-        raise FileNotFoundError(f"No .fbx model found in {filepath}")
-
+    models, source_dir = _resolve_input(filepath)
+    game = game_of(load_material_metadata(source_dir))
     before = set(bpy.data.objects)
-    res = bpy.ops.import_scene.fbx(filepath=fbx_path)
-    if res != {"FINISHED"}:
-        raise RuntimeError(f"FBX import failed for {fbx_path}: {res}")
-
+    used_models = _import_model(context, models, game, source_dir)
     imported = [o for o in bpy.data.objects if o not in before]
-    armature = next((o for o in imported if o.type == "ARMATURE"), None)
-    meshes = [o for o in imported if o.type == "MESH"]
+    armatures = [o for o in imported if o.type == "ARMATURE"]
+    if len(armatures) > 1:  # body, face, hair and hat each came with their own copy of the skeleton
+        from setup_wizard.genshin_import_character_model import _merge_nte_secondary_armatures
+        _merge_nte_secondary_armatures(context, imported)
+        imported = [o for o in bpy.data.objects if o not in before]
+        armatures = [o for o in imported if o.type == "ARMATURE"]
+    armature = max(armatures, key=lambda a: len(a.data.bones), default=None)
 
+    pose_cleared = bind_restored = 0
+    rigid = []
     if armature:
-        armature.animation_data_clear()
+        if game == "PUNISHING_GRAY_RAVEN":
+            from setup_wizard.utils import pgr_bind_pose
+            bind_restored = pgr_bind_pose.restore_pgr_bind_pose(models[0], imported)
+            pgr_bind_pose.bind_unskinned_pgr_faces(imported)
+            pgr_bind_pose.bind_unskinned_bianca_bands(imported)
+        pose_cleared = _clear_pose(context, armature)
+        if game == "ARKNIGHTS_ENDFIELD":
+            from setup_wizard.utils.ake_skin_weights import bind_lod_accessories
+            bind_lod_accessories(armature, imported)
+        rigid = bind_rigid_meshes(armature, [o for o in imported if o.type == "MESH"])
 
     # Reuse upstream ZZZ normal repair & BindPose recovery without destructive Rigify
-    try:
-        from setup_wizard.utils.zzz_normal_repairs import repair_lindverne_body_normals
-        repair_lindverne_body_normals(imported)
-    except Exception as exc:
-        print(f"[MHW Intake] Notice in repair_lindverne_body_normals: {exc}")
-
-    bind_restored = 0
-    if armature:
+    if game in ("ZENLESS_ZONE_ZERO", "UNKNOWN") and models[0].lower().endswith(".fbx"):
         try:
-            from setup_wizard.utils.zzz_bind_pose import restore_zzz_bind_pose
-            bind_restored = restore_zzz_bind_pose(fbx_path, armature)
+            from setup_wizard.utils.zzz_normal_repairs import repair_lindverne_body_normals
+            repair_lindverne_body_normals(imported)
         except Exception as exc:
-            print(f"[MHW Intake] Notice in restore_zzz_bind_pose: {exc}")
+            print(f"[MHW Intake] Notice in repair_lindverne_body_normals: {exc}")
+        if armature:
+            try:
+                from setup_wizard.utils.zzz_bind_pose import restore_zzz_bind_pose
+                bind_restored = restore_zzz_bind_pose(models[0], armature)
+            except Exception as exc:
+                print(f"[MHW Intake] Notice in restore_zzz_bind_pose: {exc}")
 
     # Clean up redundant root Empties wrapping the armature
     if armature and armature.parent and armature.parent.type == "EMPTY":
@@ -116,22 +153,43 @@ def import_zzz_for_mhw(filepath, context=None, clear_scene_first=False):
         if not parent_empty.children:
             bpy.data.objects.remove(parent_empty, do_unlink=True)
 
-    if source_dir:
-        try:
-            from setup_wizard.import_order import set_active_character_directory
-            set_active_character_directory(source_dir)
-        except Exception:
-            pass
-        context.scene["mhw_source_dir"] = source_dir
-        context.scene["setup_wizard_imported_fbx_path"] = fbx_path
+    try:
+        from setup_wizard.import_order import set_active_character_directory
+        set_active_character_directory(source_dir)
+    except Exception:
+        pass
+    context.scene["mhw_source_dir"] = source_dir
+    context.scene["setup_wizard_imported_fbx_path"] = models[0]
 
     return {
         "armature": armature,
-        "meshes": meshes,
-        "fbx_path": fbx_path,
+        "meshes": [o for o in imported if o.type == "MESH"],
+        "model_path": models[0],
+        "model_files": used_models,
         "source_dir": source_dir,
+        "game": game,
         "bind_pose_restored": bind_restored,
+        "pose_bones_cleared": pose_cleared,
+        "rigid_meshes_bound": rigid,
     }
+
+
+# Old name, still used by scripts written for the Zenless Zone Zero version
+import_zzz_for_mhw = import_character_for_mhw
+
+
+# Body bones that stay even without weights (the weight often sits on twist helpers), in every naming style:
+# "Bip001 L Hand", "Bip001_L_Hand", "Bip001-L-Hand", "Bip001LHand"
+_CORE_BIP = re.compile(
+    r"^Bip001(?:[\s_-]*(?:Pelvis|Spine\d*|Neck|Head|[LR][\s_-]*(?:Clavicle|UpperArm|Forearm|Hand|Thigh|Calf|Foot|"
+    r"Toe0|Finger\d+)))?$"
+)
+# "Wrist_L", "Hip_R", "Head_M" (Star Rail, Nexus Anima) and Unreal's "hand_l", "thigh_r", "spine_01"
+_CORE_PLAIN = re.compile(
+    r"^(?:(?:pelvis|root|hip|spine\d*|chest|neck|head)(?:_\d+)?(?:_m)?|(?:scapula|shoulder|elbow|wrist|hip|knee|ankle|"
+    r"toes|clavicle|upperarm|lowerarm|hand|thigh|calf|foot|ball|(?:thumb|index|middle|ring|pinky)(?:finger)?_?\d+)_[lr])$",
+    re.I,
+)
 
 
 def prune_unused_bones(armature, meshes, extra_prefixes=("bn_weapon", "bn_katana", "bn_scabbard", "bn_pet", "bn_outline")):
@@ -161,10 +219,8 @@ def prune_unused_bones(armature, meshes, extra_prefixes=("bn_weapon", "bn_katana
                 keep.add(cur.name)
                 cur = cur.parent
 
-    # Also protect standard Bip001 core skeleton bones even when weights live on twist helpers
-    core_bip_pattern = re.compile(
-        r"^Bip001(?:\s+(?:Pelvis|Spine\d*|Neck|Head|[LR]\s+(?:Clavicle|UpperArm|Forearm|Hand|Thigh|Calf|Foot|Toe0|Finger\d+)))?$"
-    )
+    bip = any(b.name.startswith("Bip001") for b in armature.data.bones)
+    core_bip_pattern = _CORE_BIP if bip else _CORE_PLAIN
     for b in armature.data.bones:
         if core_bip_pattern.match(b.name):
             cur = b

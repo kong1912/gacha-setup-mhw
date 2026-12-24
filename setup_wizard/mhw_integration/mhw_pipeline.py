@@ -1,4 +1,4 @@
-"""Headless- and UI-callable Blender operators for the MHW: Iceborne ZZZ pipeline."""
+"""Headless- and UI-callable Blender operators for the MHW: Iceborne pipeline (every supported game)."""
 
 import json
 import os
@@ -135,7 +135,7 @@ class MHW_OT_SyncFaceOutlineWeights(Operator):
 
 
 class MHW_OT_ConvertTextures(Operator):
-    """Convert ZZZ textures via Materials JSONs into MHW _BML / _NM / _RMT PNGs + texconv_manifest.json"""
+    """Convert the game's textures into MHW _BML / _NM / _RMT PNGs + texconv_manifest.json"""
     bl_idname = "mhw_gacha.convert_textures"
     bl_label = "Convert MHW Textures"
     bl_options = {"REGISTER"}
@@ -160,7 +160,7 @@ class MHW_OT_ConvertTextures(Operator):
         lift = props.lift_matcap_tights if props else True
 
         if not sdir or not os.path.isdir(sdir):
-            self.report({"ERROR"}, f"Valid ZZZ source_dir required (got '{sdir}').")
+            self.report({"ERROR"}, f"Valid source_dir required (got '{sdir}').")
             return {"CANCELLED"}
 
         res = mhw_textures.convert_character_textures(
@@ -203,14 +203,14 @@ class MHW_OT_AuditReadiness(Operator):
 
 
 class MHW_OT_RunZZZMHWPrep(Operator):
-    """One-click MHW: Iceborne ZZZ preparation pipeline (Intake, Cleanup, Lining, Outlines, Textures, Audit)"""
+    """One-click MHW: Iceborne preparation for a character of any supported game (import, cleanup, lining, outlines, textures, audit)"""
     bl_idname = "mhw_gacha.run_zzz_mhw_prep"
-    bl_label = "Run MHW ZZZ Prep"
+    bl_label = "Run MHW Prep"
     bl_options = {"REGISTER", "UNDO"}
 
     filepath: StringProperty(
-        name="ZZZ Model / Archive / Folder",
-        description="Optional .zip, .7z, folder, or .fbx to import (leave empty to prep already-imported scene)",
+        name="Model / Archive / Folder",
+        description="Optional .zip, .7z, folder, .fbx or .uemodel to import (leave empty to prep already-imported scene)",
         default="",
         subtype="FILE_PATH",
     )
@@ -223,7 +223,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
 
     def execute(self, context):
         from setup_wizard.mhw_integration.mhw_intake import (
-            import_zzz_for_mhw,
+            import_character_for_mhw,
             delete_junk_and_stencil_meshes,
             delete_zzz_eyeshadow_strips,
             strip_extra_uvs_to_uv0,
@@ -231,7 +231,14 @@ class MHW_OT_RunZZZMHWPrep(Operator):
         )
         from setup_wizard.mhw_integration.mhw_cloth_liner import self_line_double_sided_cloth
         from setup_wizard.mhw_integration.mhw_outlines import generate_mhw_outlines
+        from setup_wizard.mhw_integration.mhw_materials import GAME_LABELS, load_material_metadata
         from setup_wizard.mhw_integration.mhw_names import is_generated_shell
+        from setup_wizard.mhw_integration.mhw_parts import (
+            delete_hidden_layers,
+            game_of,
+            split_combined_meshes,
+            mark_see_through_faces,
+        )
 
         props = _get_props(context)
         if props is not None:
@@ -247,7 +254,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
 
         # 1. Optional Intake
         if self.filepath:
-            intake = import_zzz_for_mhw(
+            intake = import_character_for_mhw(
                 self.filepath,
                 context=context,
                 clear_scene_first=self.clear_scene_first,
@@ -256,22 +263,31 @@ class MHW_OT_RunZZZMHWPrep(Operator):
             meshes = intake["meshes"]
             sdir = sdir or intake["source_dir"] or ""
             summary["intake"] = {
-                "fbx_path": intake["fbx_path"],
+                "fbx_path": intake["model_path"],
+                "model_files": intake["model_files"],
                 "source_dir": sdir,
                 "imported_mesh_count": len(meshes),
                 "bind_pose_restored": intake["bind_pose_restored"],
+                "pose_bones_cleared": intake["pose_bones_cleared"],
+                "rigid_meshes_bound": intake["rigid_meshes_bound"],
             }
         else:
             armature = next((o for o in context.scene.objects if o.type == "ARMATURE"), None)
             # Outlines and linings of an earlier run are rebuilt below, never used as input
             meshes = [o for o in context.scene.objects if o.type == "MESH" and not is_generated_shell(o.name)]
 
+        metadata = load_material_metadata(sdir) if sdir and os.path.isdir(sdir) else {}
+        game = game_of(metadata)
+        summary["game"] = GAME_LABELS[game]
+
         # 2. Hard-delete stencils/junk/props + prune unused bones
         if props is None or props.delete_stencils_and_props:
+            meshes, hidden = delete_hidden_layers(meshes, metadata)
             clean = delete_junk_and_stencil_meshes(armature=armature, meshes=meshes, delete_weapons_and_pets=True)
             meshes = clean["remaining_meshes"]
             summary["cleanup"] = {
                 "deleted_meshes": clean["deleted_meshes"],
+                "deleted_layers": hidden,
                 "pruned_bones_count": len(clean["pruned_bones"]),
                 "remaining_mesh_count": len(meshes),
             }
@@ -280,8 +296,12 @@ class MHW_OT_RunZZZMHWPrep(Operator):
         if self.bake_root_transforms and armature is not None:
             summary["transforms_baked"] = bake_root_transforms_preserve_shapekeys(armature, meshes)
 
-        # 4. Delete ZZZ upper-eyelid shadow overlay strips
-        if props is None or props.delete_eyeshadow_strips:
+        # Face, hair and body apart, and a note on every face you can look through
+        meshes, summary["split_meshes"] = split_combined_meshes(meshes, metadata)
+        summary["see_through"] = mark_see_through_faces(meshes, metadata)
+
+        # 4. Delete ZZZ upper-eyelid shadow overlay strips (other games keep them in a material of their own)
+        if (props is None or props.delete_eyeshadow_strips) and game in ("ZENLESS_ZONE_ZERO", "UNKNOWN"):
             summary["eyeshadow_removal"] = delete_zzz_eyeshadow_strips(
                 [o for o in meshes if "face" in o.name.lower()]
             )
@@ -343,7 +363,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
             with open(self.report_output_path, "w", encoding="utf-8") as f:
                 json.dump(summary, f, indent=2, default=str)
 
-        self.report({"INFO"}, "MHW: Iceborne ZZZ Prep completed successfully.")
+        self.report({"INFO"}, f"MHW: Iceborne prep completed ({summary['game']}).")
         return {"FINISHED"}
 
 

@@ -26,6 +26,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 from .mhw_names import LINING_SUFFIX, OUTLINE_PREFIX, has_word, is_finger_bone, is_generated_shell, is_junk_mesh, mhbone_id
+from .mhw_parts import SEE_THROUGH_ATTR, see_through_faces
 
 PARENT_VERT_ATTR_NAME = "mhw_parent_vert_idx"
 
@@ -100,6 +101,10 @@ CLOTH_PHYSICS_BONE_KEYWORDS = (
 SKIN_BONE_KEYWORDS = (
     "upperarm",
     "forearm",
+    "lowerarm",
+    "scapula",
+    "shoulder",
+    "ankle",
     "uparmtwist",
     "foretwist",
     "hand",
@@ -306,6 +311,46 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
     return zones, raw_thick_mm
 
 
+_BLINK_KEYS = re.compile(r"blink|clos|wink|biyan|eyesclo|まばたき|ウィンク|半闭|闭眼|^(?:jt)?eye\d+$", re.I)
+_EYE_MATERIAL = re.compile(r"eye(?!brow|_?lash|_?shadow|_?mask)|iris|pupil", re.I)
+_FACE_DETAIL = re.compile(r"eye|iris|pupil|brow|lash|teeth|tooth|tongue|mouth|highlight|gaogaung|gaoguang", re.I)
+
+
+def is_face_detail_mesh(obj):
+    """Eyes, brows, lashes and mouth parts that come as their own mesh: they never get an outline."""
+    low = obj.name.lower()
+    return "face" not in low and has_word(obj.name, (
+        "eye", "eyebrow", "brow", "eyelash", "lash", "iris", "pupil", "eyeball", "eyewhite", "eyelid", "shape",
+        "teeth", "tooth", "tongue", "mouth"))
+
+
+def _eye_centers(face_obj, arm):
+    """Middle of each eye in the space of ``face_obj``: from the eye bones, or from the eye picture's faces."""
+    inv = face_obj.matrix_world.inverted()
+    exact, loose = [], []
+    for b in arm.data.bones if arm is not None else ():
+        bl = b.name.lower()
+        if bl in ("eye_l", "eye_r", "l_eye", "r_eye", "bip001_eye_l", "bip001_eye_r"):
+            exact.append(b)
+        elif "eye" in bl and not any(k in bl for k in ("brow", "lid", "lash", "shadow", "target", "ctrl")):
+            loose.append(b)
+    if exact:
+        # Every eye bone counts, also the ones with longer names beside Eye_L and Eye_R
+        return [inv @ (arm.matrix_world @ b.head_local) for b in exact + loose]
+    sides = {1: [], -1: []}
+    for o in bpy.context.scene.objects:
+        if o.type != "MESH" or is_generated_shell(o.name):
+            continue
+        slots = {i for i, m in enumerate(o.data.materials) if m and _EYE_MATERIAL.search(m.name)}
+        for p in o.data.polygons if slots else ():
+            if p.material_index in slots:
+                c = inv @ (o.matrix_world @ p.center)
+                sides[1 if c.x > 0 else -1].append(c)
+    if all(sides.values()):
+        return [sum(cs, Vector()) / len(cs) for cs in sides.values()]
+    return [inv @ (arm.matrix_world @ b.head_local) for b in loose]
+
+
 def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.00015):
     """Identify face vertices excluded from outline shells per ``outlines-cel-shading.md`` §4A.
 
@@ -360,7 +405,7 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
         basis = me.shape_keys.key_blocks[0]
         blink_keys = [
             kb for kb in me.shape_keys.key_blocks[1:]
-            if any(k in kb.name.lower() for k in ("blink", "close", "wink", "まばたき", "ウィンク", "半闭", "eye_close"))
+            if _BLINK_KEYS.search(kb.name)
         ]
         for kb in blink_keys:
             for vi, (p, b) in enumerate(zip(kb.data, basis.data)):
@@ -379,20 +424,13 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
     excluded.update(blink_verts)
     stats["blink_excluded"] = len(blink_verts)
 
-    # Locate eye centers from armature bones (Eye_L / Eye_R / L_eye / R_eye) in object space
-    arm = _find_armature(face_obj)
-    eye_centers = []
-    if arm is not None:
-        inv_obj = face_obj.matrix_world.inverted()
-        for b in arm.data.bones:
-            bl = b.name.lower()
-            if (
-                bl in ("eye_l", "eye_r", "l_eye", "r_eye", "bip001_eye_l", "bip001_eye_r")
-                or (("eye" in bl) and not any(k in bl for k in ("brow", "lid", "lash", "shadow", "target", "ctrl")))
-            ):
-                world_pos = arm.matrix_world @ b.head_local
-                eye_centers.append(inv_obj @ world_pos)
+    # Eyes, brows, lashes, teeth and highlights with a material of their own
+    detail_slots = {i for i, m in enumerate(me.materials) if m and _FACE_DETAIL.search(m.name)}
+    for p in me.polygons if detail_slots else ():
+        if p.material_index in detail_slots:
+            excluded.update(p.vertices)
 
+    eye_centers = _eye_centers(face_obj, _find_armature(face_obj))
     if eye_centers:
         eye_y = sum(c.y for c in eye_centers) / len(eye_centers)
         eye_z = sum(c.z for c in eye_centers) / len(eye_centers)
@@ -510,7 +548,7 @@ def generate_mhw_outlines(
             continue
         low = obj.name.lower()
         is_face = "face" in low and "shadow" not in low
-        if is_face and not include_face:
+        if (is_face and not include_face) or is_face_detail_mesh(obj):
             continue
 
         # Remove stale outline copy for idempotency
@@ -536,6 +574,11 @@ def generate_mhw_outlines(
             idx for idx, m in enumerate(me.materials)
             if m and any(k in m.name.lower() for k in EXCLUDED_ALPHA_CARD_KEYWORDS)
         }
+        # Ink behind a veil or in the holes of lace would show through
+        see_through = see_through_faces(me)
+        if len(see_through) == len(me.polygons):
+            remove_mesh_object(dup)
+            continue
 
         # 1. Compute smooth position-welded normals (0.05 mm grid, -0.25 dot guard)
         smooth_n, pos_keys = compute_smooth_welded_normals(me, excluded_mat_indices=excluded_mat_indices)
@@ -589,7 +632,7 @@ def generate_mhw_outlines(
 
         del_faces = []
         for f in bm.faces:
-            if f.material_index in excluded_mat_indices:
+            if f.material_index in excluded_mat_indices or f.index in see_through:
                 del_faces.append(f)
             elif excluded_verts and any(bv[orig_idx_layer] in excluded_verts for bv in f.verts):
                 del_faces.append(f)
@@ -645,6 +688,8 @@ def generate_mhw_outlines(
 
         while me.color_attributes:
             me.color_attributes.remove(me.color_attributes[0])
+        if SEE_THROUGH_ATTR in me.attributes:
+            me.attributes.remove(me.attributes[SEE_THROUGH_ATTR])
 
         # Disable shadow casting on outline shell (MHW ShadowFlag = 17 + Blender preview parity)
         dup["Mod3_Mesh_ShadowFlag"] = 17

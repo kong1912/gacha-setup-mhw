@@ -11,6 +11,7 @@ def words(name):
     """Lower-case words of a Blender name, without the ``.001`` suffix and digits."""
     base = re.sub(r"\.\d{3}$", "", name or "")
     base = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", base)
+    base = re.sub(r"([A-Z])([A-Z][a-z])", r"\1 \2", base)  # Bip001LFinger0 -> L Finger
     return [w for w in re.split(r"[^A-Za-z\u0080-\uffff]+", base.lower()) if w]
 
 
@@ -21,8 +22,8 @@ def has_word(name, keywords):
 
 
 # Meshes that must never reach the .mod3. "_OL" / "_FS" / "_HET" are Unreal outline and overlay parts.
-_JUNK_WORDS = ("outline", "ol", "fx", "het", "heta", "fs", "damage")
-_JUNK_PARTS = ("hairshadow", "effectmesh", "eyestar")
+_JUNK_WORDS = ("outline", "ol", "fx", "het", "heta", "fs", "damage", "effect")
+_JUNK_PARTS = ("hairshadow", "effectmesh", "eyestar", "facemask", "bodyshadow", "vfxpart")
 _PROP_WORDS = ("weapon", "pet")
 
 OUTLINE_PREFIX = "MHW_Outline_"
@@ -38,7 +39,7 @@ def is_junk_mesh(name, props_too=True):
     if is_generated_shell(name):
         return False
     low = (name or "").lower()
-    if any(p in low for p in _JUNK_PARTS) or low.split(".")[0].endswith("outline") or has_word(name, _JUNK_WORDS):
+    if any(p in low.replace("_", "") for p in _JUNK_PARTS) or low.split(".")[0].endswith("outline") or has_word(name, _JUNK_WORDS):
         return True
     return props_too and (has_word(name, _PROP_WORDS) or "weapon" in low)
 

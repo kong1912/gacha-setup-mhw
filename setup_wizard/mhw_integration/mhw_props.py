@@ -37,8 +37,8 @@ class MHWModeProperties(PropertyGroup):
     delete_stencils_and_props: BoolProperty(
         name="Delete Stencils & Weapon/PET Props",
         description=(
-            "Hard-delete HairShadow, fx, EffectMesh, EyeStar, and non-character Weapon/PET meshes "
-            "and prune their unweighted bones (instead of merely hiding them)"
+            "Hard-delete hair shadows, face masks, effect meshes and other light or shadow layers, plus weapons and "
+            "pets, and prune their unweighted bones (instead of merely hiding them)"
         ),
         default=True,
     )

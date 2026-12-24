@@ -23,7 +23,7 @@ class MHW_PT_IcebornePipeline(Panel):
         header_box.prop(props, "enable_mhw_mode", icon="MOD_ARMATURE")
 
         col = layout.column(align=True)
-        col.operator("mhw_gacha.run_zzz_mhw_prep", text="Run MHW ZZZ Prep", icon="PLAY")
+        col.operator("mhw_gacha.run_zzz_mhw_prep", text="Run MHW Prep (any game)", icon="PLAY")
 
         opts = layout.box()
         opts.label(text="MHW Prep Options", icon="PREFERENCES")

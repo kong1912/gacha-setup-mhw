@@ -12,337 +12,12 @@ from __future__ import annotations
 import json
 import os
 import re
-from pathlib import PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
 import bpy
 import numpy as np
 
-# Import upstream gacha-setup ZZZ material JSON parser when available,
-# with a clean drop-in fallback for standalone unit testing.
-try:
-    from ..utils.zzz_material_json import load_zzz_material_jsons, texture_environments
-except Exception:
-    try:
-        from setup_wizard.utils.zzz_material_json import (
-            load_zzz_material_jsons,
-            texture_environments,
-        )
-    except Exception:
-        load_zzz_material_jsons = None
-        texture_environments = None
-
-
-# ---------------------------------------------------------------------------
-# Standalone fallback / extended ZZZ material JSON loader
-# ---------------------------------------------------------------------------
-
-def _is_unity_mat_dict(obj: Any) -> bool:
-    return isinstance(obj, dict) and (
-        "m_SavedProperties" in obj
-        or any(k in obj for k in ("floats", "colors", "textures", "keywords"))
-    )
-
-
-def _fallback_load_zzz_material_jsons(folder: str) -> Dict[str, dict]:
-    """Standalone equivalent of ``setup_wizard.utils.zzz_material_json.load_zzz_material_jsons``."""
-    mat_jsons: Dict[str, dict] = {}
-    if not folder or not os.path.isdir(folder):
-        return mat_jsons
-
-    ordered_dirs: List[str] = []
-    try:
-        for entry in sorted(os.listdir(folder), key=str.casefold):
-            full = os.path.join(folder, entry)
-            if os.path.isdir(full) and entry.lower() in ("materials", "material"):
-                ordered_dirs.append(full)
-    except OSError:
-        pass
-    ordered_dirs.append(folder)
-
-    seen_files = set()
-
-    def _scan_dir(d: str) -> None:
-        try:
-            entries = sorted(os.listdir(d), key=str.casefold)
-        except OSError:
-            return
-        for jf in entries:
-            if not jf.lower().endswith(".json") or jf.startswith("."):
-                continue
-            jpath = os.path.normcase(os.path.abspath(os.path.join(d, jf)))
-            if jpath in seen_files or not os.path.isfile(jpath):
-                continue
-            seen_files.add(jpath)
-            try:
-                with open(jpath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-
-            if _is_unity_mat_dict(data):
-                stem = os.path.splitext(jf)[0].lower()
-                mat_jsons.setdefault(stem, data)
-                m_name = (data.get("m_Name") or data.get("name") or "").strip().lower()
-                if m_name:
-                    mat_jsons.setdefault(m_name, data)
-            elif isinstance(data, list):
-                for entry in data:
-                    if _is_unity_mat_dict(entry):
-                        m_name = (entry.get("m_Name") or entry.get("name") or "").strip().lower()
-                        if m_name:
-                            mat_jsons.setdefault(m_name, entry)
-
-    for d in ordered_dirs:
-        _scan_dir(d)
-    if not mat_jsons:
-        for root, dirs, _ in os.walk(folder):
-            dirs[:] = [x for x in dirs if x != "__MACOSX" and not x.startswith(".")]
-            _scan_dir(root)
-    return mat_jsons
-
-
-def _fallback_texture_environments(data: dict) -> Optional[dict]:
-    if not isinstance(data, dict):
-        return None
-    saved = data.get("m_SavedProperties")
-    raw = saved.get("m_TexEnvs") if isinstance(saved, dict) else None
-    if isinstance(raw, dict):
-        return raw
-    if isinstance(raw, list):
-        return {
-            entry.get("Key", entry.get("first")): entry.get("Value", entry.get("second"))
-            for entry in raw
-            if isinstance(entry, dict) and entry.get("Key", entry.get("first"))
-        }
-    if isinstance(data.get("textures"), list):
-        slots = {}
-        for entry in data["textures"]:
-            if not isinstance(entry, dict) or not entry.get("slot"):
-                continue
-            filename = entry.get("file") or entry.get("name") or ""
-            if not isinstance(filename, str):
-                filename = ""
-            name = PurePosixPath(filename.replace("\\", "/")).stem
-            empty = entry.get("empty", not bool(filename))
-            slots[entry["slot"]] = {"m_Texture": {"IsNull": bool(empty), "Name": name}}
-        return slots
-    return None
-
-
-def _load_dispenser_combined_jsons(folder: str) -> Dict[str, dict]:
-    """Parse Dispenser ``*.materials.json`` files with top-level ``{"Materials": [...]}`` schema."""
-    combined: Dict[str, dict] = {}
-    if not folder or not os.path.isdir(folder):
-        return combined
-
-    for root, dirs, files in os.walk(folder):
-        dirs[:] = [x for x in dirs if x != "__MACOSX" and not x.startswith(".")]
-        for fn in sorted(files, key=str.casefold):
-            if not fn.lower().endswith(".materials.json"):
-                continue
-            jpath = os.path.join(root, fn)
-            try:
-                with open(jpath, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-            mats = data.get("Materials") if isinstance(data, dict) else None
-            if not isinstance(mats, list):
-                continue
-            for entry in mats:
-                if not isinstance(entry, dict):
-                    continue
-                m_name = (entry.get("Material") or "").strip()
-                if not m_name:
-                    continue
-                # Convert to Unity-like normalized dict
-                tex_envs = {}
-                for slot, fname in (entry.get("Textures") or {}).items():
-                    if not isinstance(fname, str) or not fname:
-                        continue
-                    slot_key = slot if slot.startswith("_") else f"_{slot}"
-                    stem = PurePosixPath(fname.replace("\\", "/")).stem
-                    tex_envs[slot_key] = {"m_Texture": {"IsNull": False, "Name": stem}}
-                params = entry.get("Params") or {}
-                floats = {}
-                for k in ("Cull", "SrcBlend", "DstBlend", "AlphaClip", "DoubleSided", "RenderType"):
-                    if k in params and isinstance(params[k], (int, float)):
-                        floats[f"_{k}"] = float(params[k])
-                # Dispenser Params omits _SrcBlend/_DstBlend on opaque materials; infer from RenderType
-                if "_SrcBlend" not in floats and "_RenderType" in floats:
-                    if int(floats["_RenderType"]) == 0:
-                        floats["_SrcBlend"] = 1.0
-                        floats["_DstBlend"] = 0.0
-                norm = {
-                    "m_Name": m_name,
-                    "m_SavedProperties": {"m_TexEnvs": tex_envs, "m_Floats": floats},
-                    "Textures": entry.get("Textures") or {},
-                    "Parameters": params,
-                }
-                combined.setdefault(m_name.lower(), norm)
-    return combined
-
-
-def _extract_floats(mat_data: dict) -> Dict[str, float]:
-    out: Dict[str, float] = {}
-    saved = mat_data.get("m_SavedProperties") if isinstance(mat_data, dict) else None
-    raw = saved.get("m_Floats") if isinstance(saved, dict) else None
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if isinstance(v, (int, float)):
-                out[k] = float(v)
-    elif isinstance(raw, list):
-        for entry in raw:
-            if not isinstance(entry, dict):
-                continue
-            k = entry.get("Key", entry.get("first"))
-            v = entry.get("Value", entry.get("second"))
-            if k and isinstance(v, (int, float)):
-                out[str(k)] = float(v)
-    # Fallback to compact 'floats' or Dispenser 'Parameters'
-    for alt_key in ("floats", "Parameters"):
-        alt = mat_data.get(alt_key) if isinstance(mat_data, dict) else None
-        if isinstance(alt, dict):
-            for k, v in alt.items():
-                if isinstance(v, (int, float)):
-                    key = k if k.startswith("_") else f"_{k}"
-                    out.setdefault(key, float(v))
-    return out
-
-
-def _index_texture_files(source_dir: str) -> Dict[str, str]:
-    """Case-insensitive stem -> absolute path index for PNG/TGA/DDS files under ``source_dir``."""
-    idx: Dict[str, str] = {}
-    if not source_dir or not os.path.isdir(source_dir):
-        return idx
-    exts = {".png", ".tga", ".dds"}
-    for root, dirs, files in os.walk(source_dir):
-        dirs[:] = [x for x in dirs if x != "__MACOSX" and not x.startswith(".")]
-        for fn in sorted(files, key=str.casefold):
-            ext = os.path.splitext(fn)[1].lower()
-            if ext not in exts:
-                continue
-            stem = os.path.splitext(fn)[0].lower()
-            full = os.path.abspath(os.path.join(root, fn))
-            # Prefer PNG over other formats if duplicate stems exist
-            if stem not in idx or ext == ".png":
-                idx[stem] = full
-    return idx
-
-
-def load_material_metadata(source_dir: str) -> Dict[str, Dict[str, Any]]:
-    """Load and normalize ZZZ material metadata from both HJT and Dispenser folder layouts.
-
-    Uses ``setup_wizard.utils.zzz_material_json`` when available, augmented with
-    Dispenser ``*.materials.json`` combined-dict support and disk texture resolution.
-    """
-    loader = load_zzz_material_jsons or _fallback_load_zzz_material_jsons
-    tex_env_fn = texture_environments or _fallback_texture_environments
-
-    raw_jsons = dict(loader(source_dir))
-    # Augment with Dispenser combined *.materials.json for any missing materials
-    for key, val in _load_dispenser_combined_jsons(source_dir).items():
-        raw_jsons.setdefault(key, val)
-
-    tex_index = _index_texture_files(source_dir)
-
-    # Deduplicate aliases (e.g. filename stem vs m_Name) by canonical material name
-    by_canonical: Dict[str, Dict[str, Any]] = {}
-    for key, data in raw_jsons.items():
-        mat_name = (data.get("m_Name") or data.get("Name") or data.get("name") or key).strip()
-        canon = mat_name.lower()
-        if canon in by_canonical:
-            continue
-
-        slots = tex_env_fn(data) or {}
-        resolved: Dict[str, Any] = {
-            "main_d": None,
-            "light_n": None,
-            "mask_m": None,
-            "mask_a": None,
-            "eye_e": None,
-            "face_lightmap": None,
-            "matcaps": [],
-            "raw_slots": {},
-        }
-
-        def _resolve_tex_name(raw_name: str) -> Optional[str]:
-            if not raw_name:
-                return None
-            stem = PurePosixPath(raw_name.replace("\\", "/")).stem.lower()
-            return tex_index.get(stem)
-
-        for slot_name, slot_val in slots.items():
-            ref = slot_val.get("m_Texture") if isinstance(slot_val, dict) else None
-            if not isinstance(ref, dict) or ref.get("IsNull") is True:
-                continue
-            tname = (ref.get("Name") or "").strip()
-            if not tname:
-                continue
-            fpath = _resolve_tex_name(tname)
-            resolved["raw_slots"][slot_name] = {"name": tname, "path": fpath}
-            sl = slot_name.lower()
-            tl = tname.lower()
-            if sl in ("_maintex", "maintex"):
-                resolved["main_d"] = fpath
-            elif sl in ("_lighttex", "lighttex", "_bumpmap", "bumpmap"):
-                if "face_lightmap" in tl or "facelightmap" in tl:
-                    resolved["face_lightmap"] = fpath
-                else:
-                    resolved["light_n"] = fpath
-            elif sl in ("_otherdatatex", "otherdatatex"):
-                resolved["mask_m"] = fpath
-            elif sl in ("_otherdatatex2", "otherdatatex2"):
-                resolved["mask_a"] = fpath
-            elif sl in ("_eyecolormap", "eyecolormap"):
-                resolved["eye_e"] = fpath
-            elif "matcap" in sl:
-                resolved["matcaps"].append({"slot": slot_name, "name": tname, "path": fpath})
-
-        floats = _extract_floats(data)
-        cull = floats.get("_Cull", 2.0)
-        src_blend = floats.get("_SrcBlend", 1.0)
-        dst_blend = floats.get("_DstBlend", 0.0)
-        alpha_clip = floats.get("_AlphaClip", 0.0)
-        double_sided = (int(round(cull)) == 0) or (int(round(floats.get("_DoubleSided", 0.0))) == 1)
-        is_opaque_shader = (
-            int(round(src_blend)) == 1
-            and int(round(dst_blend)) == 0
-            and int(round(alpha_clip)) == 0
-        )
-
-        nl = mat_name.lower()
-        is_hair = any(k in nl for k in ("hair", "bang", "fur")) and "hairpin" not in nl
-        is_eye = ("eye" in nl) and ("eyebrow" not in nl) and ("eyelash" not in nl)
-        is_face = ("face" in nl) or ("eyebrow" in nl) or ("lash" in nl)
-        is_weapon = bool(re.search(r"weapon|katana|sword|(?:^|_)pet(?:_|$)", nl))
-        has_socks_matcap = any(
-            any(k in (mc["name"] or "").lower() for k in ("socks", "stocking", "tights"))
-            for mc in resolved["matcaps"]
-        )
-
-        by_canonical[canon] = {
-            "material_name": mat_name,
-            "textures": resolved,
-            "floats": {
-                "_Cull": cull,
-                "_SrcBlend": src_blend,
-                "_DstBlend": dst_blend,
-                "_AlphaClip": alpha_clip,
-                "_Cutoff": floats.get("_Cutoff", 0.5),
-            },
-            "is_alpha_clip": int(round(alpha_clip)) == 1,
-            "is_opaque_shader": is_opaque_shader,
-            "is_double_sided": double_sided,
-            "is_hair_material": is_hair,
-            "is_eye_material": is_eye,
-            "is_face_material": is_face,
-            "is_weapon_material": is_weapon,
-            "has_socks_matcap": has_socks_matcap,
-        }
-
-    return by_canonical
+from .mhw_materials import BLEND, CUT, canonical_material_name, load_material_metadata
 
 
 # ---------------------------------------------------------------------------
@@ -398,11 +73,6 @@ def _save_image_rgba_u8(arr_u8: np.ndarray, out_path: str) -> None:
 LINING_PALETTE_IMAGE = "MHW_Cloth_InnerLining_BML"
 
 LEG_BONE_KEYWORDS = ("thigh", "calf", "knee")
-
-
-def canonical_material_name(name: str) -> str:
-    """``MAT_X.001`` -> ``mat_x`` so Blender duplicates match the game's material JSON."""
-    return re.sub(r"\.\d{3}$", "", (name or "").strip()).lower()
 
 
 def _mesh_islands(me, weld: bool = True) -> Dict[int, List[int]]:
@@ -519,7 +189,7 @@ def convert_albedo_to_bml(
     lift_knee_luma: float = 90.0,
     mmd_atlas_override_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Convert ZZZ ``_D`` albedo PNG to MHW-ready ``*_BML.png`` (sRGB BC7 target).
+    """Convert a game colour picture to MHW-ready ``*_BML.png`` (sRGB BC7 target).
 
     - ``mmd_atlas_override_path``: optional official MMD atlas used instead of ``src_path``.
     - ``alpha_mode``: ``opaque`` (alpha 255, no dither), ``cut`` (alpha-clipped lace / cards, hard cut
@@ -572,23 +242,29 @@ def convert_albedo_to_bml(
     }
 
 
-def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str, flip_green: bool = False) -> Dict[str, Any]:
-    """Convert ZZZ ``_N`` (green-up RG + AO-packed B) to MHW ``*_NM.png`` (RG unchanged, B=0).
+def convert_normal_to_mhw_nm(src_path: str, out_path: str, flip_green: bool = False) -> Dict[str, Any]:
+    """Convert a game normal map to MHW ``*_NM.png`` (R = X, G = Y green-up, B = 0).
 
-    Green is NOT flipped. Vanilla MHW normal maps are green-up like ZZZ's (curl test on 42 vanilla
-    ``_NM``: 41 green-up; ZZZ ``_N``: 3 of 3 green-up), and vanilla ``.mod3`` files store the same
-    tangent/bitangent handedness MHW Model Editor exports. ``flip_green`` is only for a source
-    known to be DirectX style.
+    Vanilla MHW normal maps are green-up (curl test on 42 vanilla ``_NM``: 41 green-up), and vanilla
+    ``.mod3`` files store the same tangent/bitangent handedness MHW Model Editor exports. The Unity
+    games are green-up too and stay as they are; the Unreal games (Wuthering Waves, Neverness to
+    Everness, Silver Palace) are green-down and need ``flip_green``.
+
+    Some packs (Punishing: Gray Raven) store X in the alpha channel and leave red white; that is
+    recognised from the picture itself.
 
     In MHWI ``PL_Mt``, ``NormalMap.B`` drives the EFX rim/emissive mask (NOT normal Z),
     and ``_NM`` encodes as 2-channel linear ``BC5_UNORM`` (format 26, ``u32@17 = 0``,
     NEVER ``-srgb``). Zeroing ``B`` protects both intermediate inspection and BC7 fallback.
     """
     arr, w, h = _load_image_rgba_u8(src_path)
+    sample = arr[::max(1, h // 512), ::max(1, w // 512)]
+    red = sample[:, :, 0]
+    x_in_alpha = bool(red.mean() > 240 and red.std() < 3 and sample[:, :, 3].std() > 0.5)
     out = np.empty_like(arr)
-    out[:, :, 0] = arr[:, :, 0]                 # X unchanged
+    out[:, :, 0] = arr[:, :, 3] if x_in_alpha else arr[:, :, 0]
     out[:, :, 1] = (255 - arr[:, :, 1]) if flip_green else arr[:, :, 1]
-    out[:, :, 2] = 0                            # Strip ZZZ AO-packed Blue (MHW PL_Mt EFX mask = 0)
+    out[:, :, 2] = 0                            # Games pack Z, shadow or roughness here (MHW PL_Mt EFX mask = 0)
     out[:, :, 3] = 255
 
     _save_image_rgba_u8(out, out_path)
@@ -604,6 +280,7 @@ def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str, flip_green: bool 
         "mean_b_before": round(float(arr[:, :, 2].mean()), 2),
         "mean_b_after": round(float(out[:, :, 2].mean()), 2),
         "g_flipped": bool(flip_green),
+        "x_was_in_alpha": x_in_alpha,
         "b_zeroed": True,
     }
 
@@ -620,7 +297,7 @@ def convert_masks_to_mhw_rmt(
     """Write MHW linear ``*_RMT.png`` (R=roughness, G=metallic, B=translucency, A=255).
 
     B is **translucency** in MHW, not occlusion, so it stays 0 (vanilla body RMT median B = 0).
-    ZZZ ``_M`` / ``_A`` are cel-shader masks, not PBR maps, so by default every material gets the
+    The games' mask pictures (ZZZ ``_M`` / ``_A``) are cel-shader masks, not PBR maps, so by default every material gets the
     flat matte RMT used by the toon recipe (hair ``0.90``, everything else ``1.0``).
     ``derive_from_mask=True`` guesses metal/roughness from ``_M`` and is an experiment only.
     """
@@ -708,7 +385,7 @@ def convert_character_textures(
     derive_rmt_from_mask: bool = False,
     meshes=None,
 ) -> Dict[str, Any]:
-    """Convert all ZZZ character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``.
+    """Convert all character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``.
 
     ``meshes`` (the prepared scene) limits the work to materials that are still used and tells the
     tights fix where the legs are. Without it every material converts and tights stay as they are.
@@ -737,6 +414,7 @@ def convert_character_textures(
         tex = info["textures"]
         mrep: Dict[str, Any] = {
             "material_name": mname,
+            "surface": info["surface"],
             "is_opaque_shader": info["is_opaque_shader"],
             "is_double_sided": info["is_double_sided"],
             "is_hair_material": info["is_hair_material"],
@@ -750,13 +428,9 @@ def convert_character_textures(
             d_stem = os.path.splitext(os.path.basename(d_path))[0]
             # Strip trailing _D if present for cleaner MHW naming
             base_stem = d_stem[:-2] if d_stem.lower().endswith("_d") else d_stem
-            is_eye_soft = info["is_eye_material"]
-            if is_eye_soft:
-                alpha_mode = "keep"
-            elif info["is_alpha_clip"]:
-                alpha_mode = "cut"
-            else:
-                alpha_mode = "opaque" if info["is_opaque_shader"] else "soft"
+            # Only Zenless paints soft iris highlights into the alpha of a solid eye
+            is_eye_soft = info["is_eye_material"] and info["game"] in ("ZENLESS_ZONE_ZERO", "UNKNOWN")
+            alpha_mode = "keep" if is_eye_soft else {CUT: "cut", BLEND: "soft"}.get(info["surface"], "opaque")
             bml_key = f"{base_stem.lower()}_{alpha_mode}"
             if bml_key not in converted_bml:
                 suffix = {"keep": "_Eye_BML.png", "soft": "_Soft_BML.png", "cut": "_Cut_BML.png", "opaque": "_BML.png"}[alpha_mode]
@@ -804,6 +478,25 @@ def convert_character_textures(
                         "stats": bml_res,
                     })
             mrep["outputs"]["bml"] = converted_bml[bml_key]
+        elif info["base_color"]:
+            # No picture at all: the game paints the part in one plain colour
+            out_path = os.path.join(out_dir, f"{mname}_Flat_BML.png")
+            px = np.full((16, 16, 4), 255, np.uint8)
+            linear = np.clip(info["base_color"][:3], 0.0, 1.0)
+            srgb = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
+            px[..., :3] = np.rint(srgb * 255.0)
+            _save_image_rgba_u8(px, out_path)
+            manifest_entries.append({
+                "file": os.path.basename(out_path),
+                "role": "albedo_bml",
+                "tex_format_id": 31,
+                "dxgi_format": "BC7_UNORM_SRGB",
+                "u32_17_srgb": 1,
+                "texconv_args": ["-f", "BC7_UNORM_SRGB", "-srgb", "-y"],
+                "notes": "The game has no picture for this part, only this colour.",
+                "stats": {"width": 16, "height": 16, "alpha_mode": "opaque"},
+            })
+            mrep["outputs"]["bml"] = out_path
 
         # 2. Normal (_N) -> *_NM.png (BC5 linear, RG kept, B zeroed)
         n_path = tex.get("light_n")
@@ -813,7 +506,7 @@ def convert_character_textures(
             nm_key = base_stem.lower()
             if nm_key not in converted_nm:
                 nm_out = os.path.join(out_dir, f"{base_stem}_NM.png")
-                nm_res = convert_normal_zzz_to_mhw_nm(n_path, nm_out)
+                nm_res = convert_normal_to_mhw_nm(n_path, nm_out, flip_green=info["normal_green_down"])
                 converted_nm[nm_key] = nm_out
                 manifest_entries.append({
                     "file": os.path.basename(nm_out),
@@ -822,7 +515,7 @@ def convert_character_textures(
                     "dxgi_format": "BC5_UNORM",
                     "u32_17_srgb": 0,
                     "texconv_args": ["-f", "BC5_UNORM", "-y"],
-                    "notes": "Linear tangent-space normal: R/G kept as in the game (MHW is green-up too), ZZZ AO-packed B zeroed (MHW PL_Mt EFX safety). NEVER pass -srgb.",
+                    "notes": "Linear tangent-space normal, green-up like vanilla MHW, B zeroed (MHW PL_Mt EFX safety). NEVER pass -srgb.",
                     "stats": nm_res,
                 })
             mrep["outputs"]["nm"] = converted_nm[nm_key]
@@ -874,6 +567,7 @@ def convert_character_textures(
 
     manifest = {
         "schema_version": 1,
+        "game": next((m["game"] for m in materials.values()), "UNKNOWN"),
         "source_dir": os.path.abspath(source_dir),
         "output_dir": os.path.abspath(out_dir),
         "material_count": len(material_reports),

@@ -1,4 +1,4 @@
-"""MHW: Iceborne lining for single-sheet (``_Cull=0``) cloth.
+"""MHW: Iceborne lining for single-sheet cloth.
 
 The game draws only the front of a face, so a coat or skirt that is one sheet thick has no inside.
 This builds the inside: a flipped copy of exactly the faces whose back can be seen.
@@ -9,7 +9,8 @@ This builds the inside: a flipped copy of exactly the faces whose back can be se
 - Shape: moved 0.5 mm inward along seam-welded normals, so it cannot crack at UV seams, and joined to
   the cloth at its open edges.
 - Colour: one plain colour per cloth piece, taken from the piece's own texture (no mirrored emblems),
-  stored in a tiny palette texture that ``mhw_textures`` exports with the others.
+  stored in a tiny palette texture that ``mhw_textures`` exports with the others. See-through cloth
+  (veils, lace) and hair keep their own picture instead, so holes stay holes and strands stay strands.
 """
 
 from collections import defaultdict
@@ -30,6 +31,7 @@ from .mhw_outlines import (
     remember_source,
     remove_mesh_object,
 )
+from .mhw_parts import SEE_THROUGH_ATTR, see_through_faces
 from .mhw_textures import (
     LINING_PALETTE_IMAGE,
     _load_image_rgba_u8,
@@ -44,6 +46,7 @@ CELL_PX = 8
 OPEN_SHARE = 0.03  # a back side counts as visible when 3% of its view directions are free
 CHAIN_SHARE = 0.10  # line a whole cloth chain when 10% of its faces are visible from behind
 TWIN_DIST_M = 0.006  # an opposite layer this close behind already is the inside
+TOUCH_DIST_M = 0.0006  # ... and one closer than this leaves no room for a lining at all
 _NOT_CLOTH = ("face", "eye", "brow", "eyebrow", "shadow")
 
 
@@ -59,11 +62,28 @@ def _ensure_object_mode():
             pass
 
 
-def _is_double_sided(mat, metadata):
-    if mat is None or has_word(mat.name, _NOT_CLOTH) or "hair" in mat.name.lower():
+def _can_need_inside(mat, metadata):
+    """Any cloth, and hair the game draws from both sides.
+
+    One-sided cloth counts too: the game leaves a hole there, but in MHW you would look at the ink
+    outline from inside instead, a black sheet.
+    """
+    info = metadata.get(canonical_material_name(mat.name)) if mat else None
+    if not info or has_word(mat.name, _NOT_CLOTH) or info["is_face_material"] or info["is_eye_material"]:
         return False
-    info = metadata.get(canonical_material_name(mat.name))
-    return bool(info and info["is_double_sided"])
+    return info["is_double_sided"] or not info["is_hair_material"]
+
+
+def _faces_with_own_picture(me, faces, metadata):
+    """Hair, and every cloth piece (cut at UV seams) that you can look through somewhere."""
+    hair = {i for i, m in enumerate(me.materials)
+            if m and (metadata.get(canonical_material_name(m.name)) or {}).get("is_hair_material")}
+    see = see_through_faces(me) & faces
+    out = {f for f in faces if me.polygons[f].material_index in hair}
+    for polys in _mesh_islands(me, weld=False).values() if see else ():
+        if any(f in see for f in polys):
+            out.update(f for f in polys if f in faces)
+    return out
 
 
 def _view_directions(count=64):
@@ -77,12 +97,16 @@ def _view_directions(count=64):
 
 
 def _scene_bvh(meshes):
-    verts, polys = [], []
+    """(all faces, solid faces only): you can look through a veil or the holes of lace."""
+    verts, polys, solid = [], [], []
     for o in meshes:
         base = len(verts)
         verts.extend(o.matrix_world @ v.co for v in o.data.vertices)
-        polys.extend(tuple(base + i for i in p.vertices) for p in o.data.polygons)
-    return BVHTree.FromPolygons(verts, polys)
+        see = see_through_faces(o.data)
+        faces = [tuple(base + i for i in p.vertices) for p in o.data.polygons]
+        polys += faces
+        solid += [f for i, f in enumerate(faces) if i not in see]
+    return BVHTree.FromPolygons(verts, polys), BVHTree.FromPolygons(verts, solid)
 
 
 def _chain_name(bone_name):
@@ -93,8 +117,9 @@ def _chain_name(bone_name):
     return low.rstrip("0123456789_ ") or None
 
 
-def choose_faces_to_line(obj, slots, bvh):
+def choose_faces_to_line(obj, slots, scene_bvh):
     """Indices of the faces of ``obj`` (material slot in ``slots``) that need an inside."""
+    everything, bvh = scene_bvh
     me = obj.data
     mw = obj.matrix_world
     rot = mw.to_3x3()
@@ -106,6 +131,9 @@ def choose_faces_to_line(obj, slots, bvh):
             continue
         n = (rot @ p.normal).normalized()
         c = mw @ p.center
+        if any(hit_n.dot(n) < -0.7 for _, hit_n, _, _ in everything.find_nearest_range(c, TOUCH_DIST_M)):
+            has_twin.add(p.index)  # inside and outside lie on top of each other: a lining would poke through
+            continue
         hit, hit_n, _, _ = bvh.ray_cast(c - n * 0.0001, -n, TWIN_DIST_M)
         if hit is not None and hit_n.dot(n) < -0.3:
             has_twin.add(p.index)
@@ -277,7 +305,7 @@ def _build_lining(obj, faces, inset_m):
 
 
 def self_line_double_sided_cloth(source_dir="", meshes=None, inset_mm=0.5, darken=0.75):
-    """Build linings for every double-sided cloth material in the scene. Returns a report dict."""
+    """Build linings for all open cloth in the scene. Returns a report dict."""
     _ensure_object_mode()
     if meshes is None:
         meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
@@ -299,32 +327,45 @@ def self_line_double_sided_cloth(source_dir="", meshes=None, inset_mm=0.5, darke
     chains, double_sided = {}, set()
     bvh = None
     for obj in meshes:
-        slots = {i for i, m in enumerate(obj.data.materials) if _is_double_sided(m, metadata)}
+        slots = {i for i, m in enumerate(obj.data.materials) if _can_need_inside(m, metadata)}
         if not slots:
             continue
-        double_sided.update(obj.data.materials[i].name for i in slots)
+        both = {obj.data.materials[i].name for i in slots
+                if metadata[canonical_material_name(obj.data.materials[i].name)]["is_double_sided"]}
+        double_sided.update(both)
         bvh = bvh or _scene_bvh(meshes)
         faces, chain_report = choose_faces_to_line(obj, slots, bvh)
         chains[obj.name] = chain_report
         if faces:
-            jobs.append((obj, faces, _piece_colors(obj.data, faces, metadata, darken)))
-        else:
+            plain = faces - _faces_with_own_picture(obj.data, faces, metadata)
+            jobs.append((obj, faces, plain, _piece_colors(obj.data, plain, metadata, darken)))
+        elif both:
             notes.append(f"{obj.name}: double-sided material, but no face can be seen from behind.")
 
     created = []
     if jobs:
-        cell_of, pixels = _build_palette({c for _, _, colors in jobs for c in colors.values()})
-        mat = _lining_material(pixels)
-        for obj, faces, colors in jobs:
+        cell_of, pixels = _build_palette({c for *_, colors in jobs for c in colors.values()})
+        mat = _lining_material(pixels) if cell_of else None
+        for obj, faces, plain, colors in jobs:
             lining, f_src = _build_lining(obj, faces, float(inset_mm) * 0.001)
             me = lining.data
+            used = sorted({p.material_index for p in me.polygons if f_src[p.index] not in plain})
+            keep = [me.materials[i] for i in used]
+            slot_of = [used.index(p.material_index) if f_src[p.index] not in plain else len(keep)
+                       for p in me.polygons]
             me.materials.clear()
-            me.materials.append(mat)
+            for m in keep + ([mat] if plain else []):
+                me.materials.append(m)
+            me.polygons.foreach_set("material_index", slot_of)
+            if SEE_THROUGH_ATTR in me.attributes:
+                me.attributes.remove(me.attributes[SEE_THROUGH_ATTR])
             for uv in list(me.uv_layers)[1:]:
                 me.uv_layers.remove(uv)
             layer = me.uv_layers[0] if me.uv_layers else me.uv_layers.new()
             layer.name = "UV0"
             for p in me.polygons:
+                if f_src[p.index] not in plain:
+                    continue
                 cell_uv = _palette_uv(cell_of[colors[f_src[p.index]]])
                 for li in p.loop_indices:
                     layer.data[li].uv = cell_uv
@@ -339,6 +380,8 @@ def self_line_double_sided_cloth(source_dir="", meshes=None, inset_mm=0.5, darke
                 "weighted_vertices": weighted,
                 "weight_preservation_pct": round(weighted / nv * 100.0, 2) if nv else 0.0,
                 "colors": len(set(colors.values())),
+                "triangles_with_own_picture": sum(len(p.vertices) - 2 for p in me.polygons
+                                                  if f_src[p.index] not in plain),
             })
 
     return {
