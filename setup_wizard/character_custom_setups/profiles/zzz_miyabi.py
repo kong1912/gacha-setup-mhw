@@ -412,6 +412,11 @@ def fix_miyabi_rig(armature) -> None:
 
 
 def _apply_miyabi_finish_setup(ctx: CharacterSetupContext) -> None:
+    from setup_wizard.mhw_integration import is_mhw_mode_enabled
+    mhw_props = getattr(bpy.context.scene, "mhw_mode_props", None)
+    if is_mhw_mode_enabled(bpy.context) or (mhw_props is not None and mhw_props.enable_mhw_mode and mhw_props.skip_miyabi_arm_lower):
+        print("[ZZZ Miyabi] Skipping Rigify prop parking & right-arm A-pose lowering (MHW: Iceborne Mode active).")
+        return
     for obj in bpy.data.objects:
         if _is_miyabi_armature(obj):
             fix_miyabi_rig(obj)

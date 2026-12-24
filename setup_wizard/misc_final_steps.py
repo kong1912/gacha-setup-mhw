@@ -724,6 +724,10 @@ class ZZZ_OT_FinishSetup(Operator, BasicSetupUIOperator, CustomOperatorPropertie
     bl_label = "Zenless Zone Zero: Finish Setup (UI)"
 
     def execute(self, context):
+        from setup_wizard.mhw_integration import is_mhw_mode_enabled
+        if is_mhw_mode_enabled(context):
+            self.report({"INFO"}, "ZZZ Finish Setup skipped Lighting Panel, Bloom, and Rigify hooks (MHW: Iceborne Mode).")
+            return {"FINISHED"}
         # The generic ZZZ lighting steps can relink wheels and widgets afterward.
         # Consolidate before invoking the next step/export, only for Bangboo rigs.
         from setup_wizard.character_rig_setup.bangboo_rig import organize_bangboo_collections

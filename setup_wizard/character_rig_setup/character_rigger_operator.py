@@ -58,12 +58,13 @@ class HOYOVERSE_OT_rig_character(Operator, ImportHelper, CustomOperatorPropertie
     ]
 
     def execute(self, context):
+        from setup_wizard.mhw_integration import is_mhw_mode_enabled
         props = getattr(context.scene, "character_rigger_props", None)
         disable_rigging = getattr(props, "disable_rigging", getattr(context.scene, "disable_rigging", False))
-        if disable_rigging:
+        if disable_rigging or is_mhw_mode_enabled(context):
             self.report(
                 {'INFO'},
-                'Rigging skipped. Disable Rigging is enabled in Setup Settings.'
+                'Rigging skipped. Disable Rigging or MHW: Iceborne Mode is enabled in Setup Settings.'
             )
             self.invoke_next_step()
             super().clear_custom_properties()

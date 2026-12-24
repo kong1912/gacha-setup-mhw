@@ -9,3 +9,5 @@ chars
 wiggle_bones
 .tmp
 tests/.runtime/
+dist/
+test_output/

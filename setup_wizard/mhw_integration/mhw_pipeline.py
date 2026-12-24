@@ -1,0 +1,288 @@
+"""Headless- and UI-callable Blender operators for the MHW: Iceborne ZZZ pipeline."""
+
+import json
+import os
+import bpy
+from bpy.props import BoolProperty, FloatProperty, StringProperty
+from bpy.types import Operator
+
+
+def _get_props(context):
+    return getattr(context.scene, "mhw_mode_props", None)
+
+
+class MHW_OT_DeleteEyeshadowStrips(Operator):
+    """Detect and hard-delete ZZZ floating upper-eyelid shadow overlay strips (preserves shape keys)"""
+    bl_idname = "mhw_gacha.delete_eyeshadow_strips"
+    bl_label = "Delete ZZZ Eyeshadow Strips"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        from setup_wizard.mhw_integration.mhw_intake import delete_zzz_eyeshadow_strips
+        res = delete_zzz_eyeshadow_strips()
+        self.report({"INFO"}, f"Deleted {res['total_faces_deleted']} ZZZ eyeshadow strip face(s).")
+        return {"FINISHED"}
+
+
+class MHW_OT_SelfLineCloth(Operator):
+    """Build single-sided plain matte inner lining for _Cull=0 open cloth panels"""
+    bl_idname = "mhw_gacha.self_line_cloth"
+    bl_label = "Self-Line Double-Sided Cloth"
+    bl_options = {"REGISTER", "UNDO"}
+
+    source_dir: StringProperty(name="Source Dir", default="", subtype="DIR_PATH")
+    inset_mm: FloatProperty(name="Inset (mm)", default=0.5, min=0.1, max=3.0)
+
+    def execute(self, context):
+        from setup_wizard.mhw_integration.mhw_cloth_liner import self_line_double_sided_cloth
+        sdir = self.source_dir or context.scene.get("mhw_source_dir", "")
+        res = self_line_double_sided_cloth(source_dir=sdir, inset_mm=self.inset_mm)
+        self.report(
+            {"INFO"},
+            f"Created {len(res['created_linings'])} lining mesh(es) ({res['total_lining_triangles']} tris).",
+        )
+        return {"FINISHED"}
+
+
+class MHW_OT_GenerateOutlines(Operator):
+    """Generate realized MHW inverted-hull cel-outlines preserving 100% skin weights"""
+    bl_idname = "mhw_gacha.generate_outlines"
+    bl_label = "Generate MHW Outlines"
+    bl_options = {"REGISTER", "UNDO"}
+
+    thickness_mm: FloatProperty(name="Thickness (mm)", default=1.6, min=0.2, max=5.0)
+    include_face: BoolProperty(name="Include Face Outlines", default=True)
+
+    def execute(self, context):
+        from setup_wizard.mhw_integration.mhw_outlines import generate_mhw_outlines
+        props = _get_props(context)
+        thick = self.thickness_mm if self.options.is_invoke else (
+            self.thickness_mm if self.thickness_mm != 1.6 else (props.outline_thickness_mm if props else 1.6)
+        )
+        res = generate_mhw_outlines(thickness_mm=thick, include_face=self.include_face)
+        self.report(
+            {"INFO"},
+            f"Realized {len(res['created_outlines'])} MHW outline mesh(es) ({res['total_outline_triangles']} tris).",
+        )
+        return {"FINISHED"}
+
+
+class MHW_OT_ConvertTextures(Operator):
+    """Convert ZZZ textures via Materials JSONs into MHW _BML / _NM / _RMT PNGs + texconv_manifest.json"""
+    bl_idname = "mhw_gacha.convert_textures"
+    bl_label = "Convert MHW Textures"
+    bl_options = {"REGISTER"}
+
+    source_dir: StringProperty(name="Source Dir", default="", subtype="DIR_PATH")
+    output_dir: StringProperty(name="Output Dir", default="", subtype="DIR_PATH")
+    mmd_atlas_override_path: StringProperty(name="MMD Atlas Override", default="", subtype="FILE_PATH")
+
+    def execute(self, context):
+        try:
+            from setup_wizard.mhw_integration import mhw_textures
+        except ImportError:
+            self.report({"WARNING"}, "mhw_textures module not yet integrated.")
+            return {"CANCELLED"}
+
+        props = _get_props(context)
+        sdir = self.source_dir or context.scene.get("mhw_source_dir", "")
+        odir = self.output_dir or (props.output_textures_dir if props else "") or (
+            os.path.join(sdir, "mhw_textures") if sdir else ""
+        )
+        mmd_override = self.mmd_atlas_override_path or (props.mmd_atlas_override_path if props else "")
+        lift = props.lift_matcap_tights if props else True
+
+        if not sdir or not os.path.isdir(sdir):
+            self.report({"ERROR"}, f"Valid ZZZ source_dir required (got '{sdir}').")
+            return {"CANCELLED"}
+
+        res = mhw_textures.convert_character_textures(
+            source_dir=sdir,
+            out_dir=odir,
+            lift_matcap_tights=lift,
+            mmd_atlas_override_path=mmd_override or None,
+        )
+        context.scene["mhw_textures_result_json"] = json.dumps(res, default=str)
+        self.report({"INFO"}, f"Converted {len(res.get('manifest_entries', []))} MHW texture(s) into {odir}.")
+        return {"FINISHED"}
+
+
+class MHW_OT_AuditReadiness(Operator):
+    """Audit active meshes and armature against MHW: Iceborne MOD3 limits and known rig traps"""
+    bl_idname = "mhw_gacha.audit_readiness"
+    bl_label = "Run MHW Readiness Audit"
+    bl_options = {"REGISTER"}
+
+    report_output_path: StringProperty(name="Optional JSON Output", default="", subtype="FILE_PATH")
+
+    def execute(self, context):
+        try:
+            from setup_wizard.mhw_integration import mhw_audit
+        except ImportError:
+            self.report({"WARNING"}, "mhw_audit module not yet integrated.")
+            return {"CANCELLED"}
+
+        report = mhw_audit.audit_mhw_readiness()
+        context.scene["mhw_audit_report_json"] = json.dumps(report, default=str)
+        if self.report_output_path:
+            os.makedirs(os.path.dirname(os.path.abspath(self.report_output_path)), exist_ok=True)
+            with open(self.report_output_path, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=2, default=str)
+        summary = mhw_audit.format_audit_report(report)
+        print(summary)
+        self.report({"INFO"}, summary.splitlines()[0] if summary else "MHW audit complete.")
+        return {"FINISHED"}
+
+
+class MHW_OT_RunZZZMHWPrep(Operator):
+    """One-click MHW: Iceborne ZZZ preparation pipeline (Intake, Cleanup, Lining, Outlines, Textures, Audit)"""
+    bl_idname = "mhw_gacha.run_zzz_mhw_prep"
+    bl_label = "Run MHW ZZZ Prep"
+    bl_options = {"REGISTER", "UNDO"}
+
+    filepath: StringProperty(
+        name="ZZZ Model / Archive / Folder",
+        description="Optional .zip, .7z, folder, or .fbx to import (leave empty to prep already-imported scene)",
+        default="",
+        subtype="FILE_PATH",
+    )
+    source_dir: StringProperty(name="Source Dir (for JSON/Textures)", default="", subtype="DIR_PATH")
+    output_textures_dir: StringProperty(name="Output Textures Dir", default="", subtype="DIR_PATH")
+    mmd_atlas_override_path: StringProperty(name="MMD Atlas Override", default="", subtype="FILE_PATH")
+    clear_scene_first: BoolProperty(name="Clear Scene Before Import", default=False)
+    bake_root_transforms: BoolProperty(name="Bake Root Transforms", default=True)
+    report_output_path: StringProperty(name="Summary JSON Path", default="", subtype="FILE_PATH")
+
+    def execute(self, context):
+        from setup_wizard.mhw_integration.mhw_intake import (
+            import_zzz_for_mhw,
+            delete_junk_and_stencil_meshes,
+            delete_zzz_eyeshadow_strips,
+            strip_extra_uvs_to_uv0,
+            bake_root_transforms_preserve_shapekeys,
+        )
+        from setup_wizard.mhw_integration.mhw_cloth_liner import self_line_double_sided_cloth
+        from setup_wizard.mhw_integration.mhw_outlines import generate_mhw_outlines
+
+        props = _get_props(context)
+        if props is not None:
+            props.enable_mhw_mode = True
+        rigger_props = getattr(context.scene, "character_rigger_props", None)
+        if rigger_props is not None and hasattr(rigger_props, "disable_rigging"):
+            rigger_props.disable_rigging = True
+
+        summary = {}
+        armature = None
+        meshes = None
+        sdir = self.source_dir or context.scene.get("mhw_source_dir", "")
+
+        # 1. Optional Intake
+        if self.filepath:
+            intake = import_zzz_for_mhw(
+                self.filepath,
+                context=context,
+                clear_scene_first=self.clear_scene_first,
+            )
+            armature = intake["armature"]
+            meshes = intake["meshes"]
+            sdir = sdir or intake["source_dir"] or ""
+            summary["intake"] = {
+                "fbx_path": intake["fbx_path"],
+                "source_dir": sdir,
+                "imported_mesh_count": len(meshes),
+                "bind_pose_restored": intake["bind_pose_restored"],
+            }
+        else:
+            armature = next((o for o in context.scene.objects if o.type == "ARMATURE"), None)
+            meshes = [o for o in context.scene.objects if o.type == "MESH"]
+
+        # 2. Hard-delete stencils/junk/props + prune unused bones
+        if props is None or props.delete_stencils_and_props:
+            clean = delete_junk_and_stencil_meshes(armature=armature, meshes=meshes, delete_weapons_and_pets=True)
+            meshes = clean["remaining_meshes"]
+            summary["cleanup"] = {
+                "deleted_meshes": clean["deleted_meshes"],
+                "pruned_bones_count": len(clean["pruned_bones"]),
+                "remaining_mesh_count": len(meshes),
+            }
+
+        # 3. Bake non-identity FBX root transforms into vertices + shape keys
+        if self.bake_root_transforms and armature is not None:
+            summary["transforms_baked"] = bake_root_transforms_preserve_shapekeys(armature, meshes)
+
+        # 4. Delete ZZZ upper-eyelid shadow overlay strips
+        if props is None or props.delete_eyeshadow_strips:
+            summary["eyeshadow_removal"] = delete_zzz_eyeshadow_strips(
+                [o for o in meshes if "face" in o.name.lower()]
+            )
+
+        # 5. Strip extra UVs to 1 clean UV0
+        if props is None or props.strip_extra_uvs:
+            summary["uv_strip"] = strip_extra_uvs_to_uv0(meshes)
+
+        # Enforce backface culling ON on all base materials for honest MHW preview
+        for obj in meshes:
+            for slot in obj.material_slots:
+                if slot.material:
+                    slot.material.use_backface_culling = True
+
+        # 6. Self-line double-sided (_Cull=0) open cloth
+        if props is None or props.self_line_double_sided_cloth:
+            summary["cloth_lining"] = self_line_double_sided_cloth(source_dir=sdir, meshes=meshes, inset_mm=0.5)
+
+        # 7. Realize MHW inverted-hull outlines
+        if props is None or props.generate_realized_outlines:
+            thick = props.outline_thickness_mm if props else 1.6
+            summary["outlines"] = generate_mhw_outlines(meshes=meshes, thickness_mm=thick, include_face=True)
+
+        # 8. Convert MHW textures (when mhw_textures is present & source_dir exists)
+        odir = self.output_textures_dir or (props.output_textures_dir if props else "")
+        mmd_override = self.mmd_atlas_override_path or (props.mmd_atlas_override_path if props else "")
+        if sdir and os.path.isdir(sdir) and odir:
+            try:
+                from setup_wizard.mhw_integration import mhw_textures
+                summary["textures"] = mhw_textures.convert_character_textures(
+                    source_dir=sdir,
+                    out_dir=odir,
+                    lift_matcap_tights=(props.lift_matcap_tights if props else True),
+                    mmd_atlas_override_path=mmd_override or None,
+                )
+            except ImportError:
+                summary["textures"] = {"skipped": "mhw_textures module not integrated yet"}
+
+        # 9. Run MHW Readiness Audit (when mhw_audit is present)
+        try:
+            from setup_wizard.mhw_integration import mhw_audit
+            all_active_meshes = [o for o in context.scene.objects if o.type == "MESH"]
+            summary["audit"] = mhw_audit.audit_mhw_readiness(armature=armature, meshes=all_active_meshes)
+        except ImportError:
+            summary["audit"] = {"skipped": "mhw_audit module not integrated yet"}
+
+        context.scene["mhw_prep_summary_json"] = json.dumps(summary, default=str)
+        if self.report_output_path:
+            os.makedirs(os.path.dirname(os.path.abspath(self.report_output_path)), exist_ok=True)
+            with open(self.report_output_path, "w", encoding="utf-8") as f:
+                json.dump(summary, f, indent=2, default=str)
+
+        self.report({"INFO"}, "MHW: Iceborne ZZZ Prep completed successfully.")
+        return {"FINISHED"}
+
+
+CLASSES = (
+    MHW_OT_DeleteEyeshadowStrips,
+    MHW_OT_SelfLineCloth,
+    MHW_OT_GenerateOutlines,
+    MHW_OT_ConvertTextures,
+    MHW_OT_AuditReadiness,
+    MHW_OT_RunZZZMHWPrep,
+)
+
+
+def register_mhw_operators():
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+
+
+def unregister_mhw_operators():
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

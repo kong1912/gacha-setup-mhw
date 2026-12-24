@@ -1,0 +1,32 @@
+"""MHW: Iceborne workflow integration package for the gacha-setup MHW fork."""
+
+import bpy
+
+
+def is_mhw_mode_enabled(context=None):
+    """Return True if MHW: Iceborne Mode is active on the current Blender scene."""
+    if context is None:
+        context = getattr(bpy, "context", None)
+    scene = getattr(context, "scene", None) if context else None
+    props = getattr(scene, "mhw_mode_props", None) if scene else None
+    return bool(getattr(props, "enable_mhw_mode", False))
+
+
+def register():
+    from setup_wizard.mhw_integration.mhw_props import register_mhw_props
+    from setup_wizard.mhw_integration.mhw_pipeline import register_mhw_operators
+    from setup_wizard.mhw_integration.mhw_ui import register_mhw_ui
+
+    register_mhw_props()
+    register_mhw_operators()
+    register_mhw_ui()
+
+
+def unregister():
+    from setup_wizard.mhw_integration.mhw_ui import unregister_mhw_ui
+    from setup_wizard.mhw_integration.mhw_pipeline import unregister_mhw_operators
+    from setup_wizard.mhw_integration.mhw_props import unregister_mhw_props
+
+    unregister_mhw_ui()
+    unregister_mhw_operators()
+    unregister_mhw_props()
