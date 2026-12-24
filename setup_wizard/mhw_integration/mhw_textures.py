@@ -471,8 +471,13 @@ def convert_albedo_to_bml(
     }
 
 
-def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str) -> Dict[str, Any]:
-    """Convert ZZZ ``_N`` (OpenGL +Y RG + AO-packed B) to MHW ``*_NM.png`` (DirectX -Y RG, B=0).
+def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str, flip_green: bool = False) -> Dict[str, Any]:
+    """Convert ZZZ ``_N`` (green-up RG + AO-packed B) to MHW ``*_NM.png`` (RG unchanged, B=0).
+
+    Green is NOT flipped. Vanilla MHW normal maps are green-up like ZZZ's (curl test on 42 vanilla
+    ``_NM``: 41 green-up; ZZZ ``_N``: 3 of 3 green-up), and vanilla ``.mod3`` files store the same
+    tangent/bitangent handedness MHW Model Editor exports. ``flip_green`` is only for a source
+    known to be DirectX style.
 
     In MHWI ``PL_Mt``, ``NormalMap.B`` drives the EFX rim/emissive mask (NOT normal Z),
     and ``_NM`` encodes as 2-channel linear ``BC5_UNORM`` (format 26, ``u32@17 = 0``,
@@ -481,7 +486,7 @@ def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str) -> Dict[str, Any]
     arr, w, h = _load_image_rgba_u8(src_path)
     out = np.empty_like(arr)
     out[:, :, 0] = arr[:, :, 0]                 # X unchanged
-    out[:, :, 1] = (255 - arr[:, :, 1].astype(np.int16)).astype(np.uint8)  # OpenGL +Y -> DirectX -Y
+    out[:, :, 1] = (255 - arr[:, :, 1]) if flip_green else arr[:, :, 1]
     out[:, :, 2] = 0                            # Strip ZZZ AO-packed Blue (MHW PL_Mt EFX mask = 0)
     out[:, :, 3] = 255
 
@@ -497,7 +502,7 @@ def convert_normal_zzz_to_mhw_nm(src_path: str, out_path: str) -> Dict[str, Any]
         "mean_g_after": round(float(out[:, :, 1].mean()), 2),
         "mean_b_before": round(float(arr[:, :, 2].mean()), 2),
         "mean_b_after": round(float(out[:, :, 2].mean()), 2),
-        "g_flipped_gl_to_dx": True,
+        "g_flipped": bool(flip_green),
         "b_zeroed": True,
     }
 
@@ -654,7 +659,7 @@ def convert_character_textures(
                     })
             mrep["outputs"]["bml"] = converted_bml[bml_key]
 
-        # 2. Normal (_N) -> *_NM.png (BC5 linear, G flipped, B zeroed)
+        # 2. Normal (_N) -> *_NM.png (BC5 linear, RG kept, B zeroed)
         n_path = tex.get("light_n")
         if n_path and os.path.isfile(n_path):
             n_stem = os.path.splitext(os.path.basename(n_path))[0]
@@ -671,7 +676,7 @@ def convert_character_textures(
                     "dxgi_format": "BC5_UNORM",
                     "u32_17_srgb": 0,
                     "texconv_args": ["-f", "BC5_UNORM", "-y"],
-                    "notes": "Linear tangent-space normal: G flipped (OpenGL +Y -> DirectX -Y), ZZZ AO-packed B zeroed (MHW PL_Mt EFX safety). NEVER pass -srgb.",
+                    "notes": "Linear tangent-space normal: R/G kept as in the game (MHW is green-up too), ZZZ AO-packed B zeroed (MHW PL_Mt EFX safety). NEVER pass -srgb.",
                     "stats": nm_res,
                 })
             mrep["outputs"]["nm"] = converted_nm[nm_key]
