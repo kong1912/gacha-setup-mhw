@@ -513,62 +513,44 @@ def convert_masks_to_mhw_rmt(
     out_path: str,
     is_hair: bool = False,
     hair_roughness: float = 0.90,
-    default_resolution: int = 512,
+    default_resolution: int = 16,
+    derive_from_mask: bool = False,
 ) -> Dict[str, Any]:
-    """Synthesize MHW linear ``*_RMT.png`` (R=Roughness, G=Metallic, B=1.0/Occlusion, A=255).
+    """Write MHW linear ``*_RMT.png`` (R=roughness, G=metallic, B=translucency, A=255).
 
-    For hair materials, enforces flat matte roughness ``R = round(hair_roughness * 255)``
-    (default ``0.90`` -> ``230/255`` per ``mhw-textures-paint/SKILL.md`` §2) so anime hair
-    never produces harsh specular/moonlight sheen in game.
+    B is **translucency** in MHW, not occlusion, so it stays 0 (vanilla body RMT median B = 0).
+    ZZZ ``_M`` / ``_A`` are cel-shader masks, not PBR maps, so by default every material gets the
+    flat matte RMT used by the toon recipe (hair ``0.90``, everything else ``1.0``).
+    ``derive_from_mask=True`` guesses metal/roughness from ``_M`` and is an experiment only.
     """
-    if mask_m_path and os.path.isfile(mask_m_path):
+    use_mask = bool(derive_from_mask and not is_hair and mask_m_path and os.path.isfile(mask_m_path))
+    if use_mask:
         m_arr, w, h = _load_image_rgba_u8(mask_m_path)
-    else:
-        m_arr = None
-        w = h = default_resolution
-
-    out = np.empty((h, w, 4), dtype=np.uint8)
-
-    if is_hair:
-        r_val = int(np.clip(round(hair_roughness * 255.0), 0, 255))
-        out[:, :, 0] = r_val
-        out[:, :, 1] = 0
-        out[:, :, 2] = 255
-        out[:, :, 3] = 255
-        mode = "hair_matte_0.90"
-    elif m_arr is not None:
-        # ZZZ _M (OtherDataTex): R encodes specular/smoothness region, G encodes metallic intensity
-        m_r = m_arr[:, :, 0].astype(np.float32)
+        rough = np.clip(235.0 - 0.55 * m_arr[:, :, 0].astype(np.float32), 64.0, 235.0)
         m_g = m_arr[:, :, 1].astype(np.float32)
-        # Convert smoothness-like R into balanced MHW roughness [0.25..0.92]
-        rough = np.clip(235.0 - 0.55 * m_r, 64.0, 235.0)
-        # Keep metallic mostly where ZZZ M.G signals metal (> 20)
         metal = np.where(m_g > 20.0, np.clip(m_g * 1.15, 0.0, 255.0), 0.0)
-        out[:, :, 0] = np.rint(rough).astype(np.uint8)
-        out[:, :, 1] = np.rint(metal).astype(np.uint8)
-        out[:, :, 2] = 255
-        out[:, :, 3] = 255
-        mode = "derived_from_zzz_M"
+        mode = "guessed_from_zzz_M"
     else:
-        # Matte fallback (e.g. face/skin without _M map)
-        out[:, :, 0] = 215  # ~0.84 roughness
-        out[:, :, 1] = 0
-        out[:, :, 2] = 255
-        out[:, :, 3] = 255
-        mode = "matte_fallback"
+        w = h = default_resolution
+        rough = np.full((h, w), round((hair_roughness if is_hair else 1.0) * 255.0), np.float32)
+        metal = np.zeros((h, w), np.float32)
+        mode = "hair_matte" if is_hair else "matte"
 
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    out[:, :, 0] = np.rint(np.clip(rough, 0, 255)).astype(np.uint8)
+    out[:, :, 1] = np.rint(metal).astype(np.uint8)
+    out[:, :, 3] = 255
     _save_image_rgba_u8(out, out_path)
 
     return {
-        "source_m": os.path.abspath(mask_m_path) if mask_m_path and os.path.isfile(mask_m_path) else None,
-        "source_a": os.path.abspath(mask_a_path) if mask_a_path and os.path.isfile(mask_a_path) else None,
+        "source_m": os.path.abspath(mask_m_path) if use_mask else None,
         "output": os.path.abspath(out_path),
         "width": w,
         "height": h,
         "mode": mode,
         "mean_r_roughness": round(float(out[:, :, 0].mean()), 2),
         "mean_g_metallic": round(float(out[:, :, 1].mean()), 2),
-        "mean_b_occlusion": round(float(out[:, :, 2].mean()), 2),
+        "mean_b_translucency": 0.0,
     }
 
 
@@ -583,6 +565,7 @@ def convert_character_textures(
     mmd_atlas_override_path: Optional[str] = None,
     skip_weapon_materials: bool = True,
     hair_roughness: float = 0.90,
+    derive_rmt_from_mask: bool = False,
 ) -> Dict[str, Any]:
     """Convert all ZZZ character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``."""
     os.makedirs(out_dir, exist_ok=True)
@@ -681,7 +664,7 @@ def convert_character_textures(
                 })
             mrep["outputs"]["nm"] = converted_nm[nm_key]
 
-        # 3. RMT (_M/_A -> *_RMT.png; hair gets dedicated 0.90 matte RMT!)
+        # 3. RMT (flat matte; hair gets its own 0.90 one)
         m_path = tex.get("mask_m")
         a_path = tex.get("mask_a")
         if info["is_hair_material"]:
@@ -703,6 +686,7 @@ def convert_character_textures(
                 out_path=rmt_out,
                 is_hair=info["is_hair_material"],
                 hair_roughness=hair_roughness,
+                derive_from_mask=derive_rmt_from_mask,
             )
             converted_rmt[rmt_key] = rmt_out
             manifest_entries.append({
@@ -715,7 +699,7 @@ def convert_character_textures(
                 "notes": (
                     f"Hair RMT forced matte R={round(hair_roughness*255)} ({hair_roughness:.2f} roughness) per mhw-textures-paint."
                     if info["is_hair_material"]
-                    else "Linear RMT (R=roughness, G=metallic, B=1.0). NEVER pass -srgb."
+                    else "Linear RMT (R=roughness, G=metallic, B=translucency=0). NEVER pass -srgb."
                 ),
                 "stats": rmt_res,
             })
