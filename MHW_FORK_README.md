@@ -60,7 +60,7 @@ import bpy
 # Enable the forked add-on (or ensure setup_wizard is on sys.path and registered)
 bpy.ops.mhw_gacha.run_zzz_mhw_prep(
     "EXEC_DEFAULT",
-    filepath=r"C:\Users\ACER\Downloads\Miyabi - Default.zip",
+    filepath=r"C:\path\to\Miyabi - Default.zip",
     output_textures_dir=r"C:\path\to\mhw_textures",
     mmd_atlas_override_path="",  # Optional: path to Official MMD tex/髮.png
     clear_scene_first=True,
