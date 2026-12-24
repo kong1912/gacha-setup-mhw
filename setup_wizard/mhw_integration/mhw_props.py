@@ -117,6 +117,15 @@ class MHWModeProperties(PropertyGroup):
         precision=2,
     )
 
+    defer_face_outline: BoolProperty(
+        name="Defer Face Outline (for CH-04 Face Rig)",
+        description=(
+            "Skip generating MHW_Outline_* on face meshes during 1-click prep so you can rig "
+            "CH-04 / HelmFace anime-face bones first, then generate or run Sync Face Outline Weights"
+        ),
+        default=False,
+    )
+
     lift_matcap_tights: BoolProperty(
         name="Lift Pitch-Black MatCap Tights",
         description="Automatically lift near-pitch-black MatCap-dependent tights albedo during MHW texture conversion",

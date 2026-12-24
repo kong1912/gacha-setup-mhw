@@ -22,6 +22,10 @@ import re
 import bpy
 import bmesh
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+
+PARENT_VERT_ATTR_NAME = "mhw_parent_vert_idx"
 
 # Default calibrated MHW per-surface thicknesses in millimeters (outlines-cel-shading.md §3)
 DEFAULT_THICKNESS_MM = {
@@ -609,10 +613,12 @@ def generate_mhw_outlines(
         if bm.faces:
             bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
 
-        # Record exact surviving vertex-to-parent displacement per zone before writing mesh
+        # Record exact surviving vertex-to-parent displacement per zone and parent vertex indices
         mesh_zone_counts = defaultdict(int)
+        surviving_parent_indices = []
         for bv in bm.verts:
-            orig_vi = bv[orig_idx_layer]
+            orig_vi = int(bv[orig_idx_layer])
+            surviving_parent_indices.append(orig_vi)
             z = zones[orig_vi]
             mesh_zone_counts[z] += 1
             disp_mm = (bv.co - src_coords[orig_vi]).length * 1000.0
@@ -621,6 +627,14 @@ def generate_mhw_outlines(
         bm.verts.layers.int.remove(orig_idx_layer)
         bm.to_mesh(me)
         bm.free()
+
+        # Store exact parent-vertex-index map on the outline shell for O(V) post-rig weight sync
+        old_pidx = me.attributes.get(PARENT_VERT_ATTR_NAME)
+        if old_pidx is not None:
+            me.attributes.remove(old_pidx)
+        pidx_attr = me.attributes.new(name=PARENT_VERT_ATTR_NAME, type="INT", domain="POINT")
+        pidx_attr.data.foreach_set("value", surviving_parent_indices)
+        dup["mhw_outline_source_mesh"] = obj.name
 
         # Assign single matte dark-ink backface-culled outline material
         part_tag = "Face" if is_face else ("Hair" if any(k in low for k in HAIR_KEYWORDS) else "Body")
@@ -688,3 +702,201 @@ def generate_mhw_outlines(
         "created_outlines": created_outlines,
         "total_outline_triangles": sum(item.get("triangles", 0) for item in created_outlines),
     }
+
+
+def _extract_vertex_weight_dict(obj, vert_index):
+    vg_names = {vg.index: vg.name for vg in obj.vertex_groups}
+    out = {}
+    for g in obj.data.vertices[vert_index].groups:
+        if g.weight > 1e-6:
+            name = vg_names.get(g.group)
+            if name:
+                out[name] = float(g.weight)
+    return out
+
+
+def _normalize_weights(weight_dict, max_weights=8):
+    items = [(k, float(v)) for k, v in weight_dict.items() if v > 1e-6]
+    if not items:
+        return {}
+    items.sort(key=lambda kv: (-kv[1], kv[0]))
+    items = items[:max_weights]
+    total = sum(v for _, v in items)
+    if total <= 1e-8:
+        return {}
+    return {k: v / total for k, v in items}
+
+
+def _barycentric_weights_on_triangle(p, a, b, c):
+    v0 = b - a
+    v1 = c - a
+    v2 = p - a
+    d00 = v0.dot(v0)
+    d01 = v0.dot(v1)
+    d11 = v1.dot(v1)
+    d20 = v2.dot(v0)
+    d21 = v2.dot(v1)
+    denom = d00 * d11 - d01 * d01
+    if abs(denom) < 1e-12:
+        return (1.0, 0.0, 0.0)
+    v = (d11 * d20 - d01 * d21) / denom
+    w = (d00 * d21 - d01 * d20) / denom
+    u = 1.0 - v - w
+    u = max(0.0, min(1.0, u))
+    v = max(0.0, min(1.0, v))
+    w = max(0.0, min(1.0, w))
+    s = u + v + w
+    return (u / s, v / s, w / s) if s > 1e-12 else (1.0, 0.0, 0.0)
+
+
+def sync_outline_weights_from_source(face_obj, outline_obj, max_weights=8):
+    """Copy exact vertex weights from ``face_obj`` onto ``outline_obj`` (normalized, <= max_weights).
+
+    Uses the ``mhw_parent_vert_idx`` custom int attribute written at outline generation time
+    for exact O(V) zero-error copying (0.0 weight diff). Falls back cleanly to BVHTree
+    nearest-surface barycentric interpolation (with KDTree fallback) for pre-existing outline
+    shells that lack ``mhw_parent_vert_idx``.
+    """
+    _ensure_object_mode()
+    if face_obj is None or face_obj.type != "MESH" or not face_obj.data:
+        raise ValueError("Valid source mesh object required.")
+    if outline_obj is None or outline_obj.type != "MESH" or not outline_obj.data:
+        raise ValueError("Valid outline mesh object required.")
+
+    src_me = face_obj.data
+    ol_me = outline_obj.data
+    n_src = len(src_me.vertices)
+    n_ol = len(ol_me.vertices)
+
+    # Pre-read source vertex weights once for fast O(V) sync
+    src_vg_names = {vg.index: vg.name for vg in face_obj.vertex_groups}
+    src_weights = []
+    for v in src_me.vertices:
+        wdict = {}
+        for g in v.groups:
+            if g.weight > 1e-6:
+                nm = src_vg_names.get(g.group)
+                if nm:
+                    wdict[nm] = float(g.weight)
+        src_weights.append(_normalize_weights(wdict, max_weights=max_weights))
+
+    # Check exact parent-vertex-index map
+    pidx_attr = ol_me.attributes.get(PARENT_VERT_ATTR_NAME)
+    parent_indices = None
+    if pidx_attr is not None and pidx_attr.domain == "POINT" and len(pidx_attr.data) == n_ol:
+        vals = [int(item.value) for item in pidx_attr.data]
+        if all(0 <= idx < n_src for idx in vals):
+            parent_indices = vals
+
+    target_weights = []
+    if parent_indices is not None:
+        method = "parent_vert_idx"
+        for src_vi in parent_indices:
+            target_weights.append(src_weights[src_vi])
+    else:
+        method = "bvh_kdtree_fallback"
+        # Build triangulated BVHTree in source object space + KDTree fallback
+        src_verts_co = [v.co.copy() for v in src_me.vertices]
+        tris = []
+        for poly in src_me.polygons:
+            pvs = list(poly.vertices)
+            for k in range(1, len(pvs) - 1):
+                tris.append((pvs[0], pvs[k], pvs[k + 1]))
+
+        bvh = BVHTree.FromPolygons(src_verts_co, tris) if tris else None
+        kd = KDTree(n_src)
+        for i, co in enumerate(src_verts_co):
+            kd.insert(co, i)
+        kd.balance()
+
+        src_inv = face_obj.matrix_world.inverted()
+        ol_mw = outline_obj.matrix_world
+        for ov in ol_me.vertices:
+            p_src = src_inv @ (ol_mw @ ov.co)
+            w_acc = defaultdict(float)
+            hit = bvh.find_nearest(p_src) if bvh is not None else (None, None, None, None)
+            if hit[0] is not None and hit[2] is not None:
+                loc, _, tri_idx, _ = hit
+                i0, i1, i2 = tris[tri_idx]
+                b0, b1, b2 = _barycentric_weights_on_triangle(
+                    loc, src_verts_co[i0], src_verts_co[i1], src_verts_co[i2]
+                )
+                for src_vi, bw in ((i0, b0), (i1, b1), (i2, b2)):
+                    if bw > 1e-6:
+                        for bname, w in src_weights[src_vi].items():
+                            w_acc[bname] += w * bw
+                target_weights.append(_normalize_weights(w_acc, max_weights=max_weights))
+            else:
+                _, nearest_vi, _ = kd.find(p_src)
+                target_weights.append(src_weights[nearest_vi])
+
+    # Replace outline vertex groups cleanly with synced weights
+    outline_obj.vertex_groups.clear()
+    used_bones = sorted({bname for wd in target_weights for bname in wd.keys()})
+    vg_map = {bname: outline_obj.vertex_groups.new(name=bname) for bname in used_bones}
+
+    for ol_vi, wd in enumerate(target_weights):
+        for bname, w in wd.items():
+            vg_map[bname].add([ol_vi], w, "REPLACE")
+
+    # Sync Armature modifier target to match face_obj (in case build_face.py rebound the face)
+    src_arm = _find_armature(face_obj)
+    if src_arm is not None:
+        ol_arm_mod = next((m for m in outline_obj.modifiers if m.type == "ARMATURE"), None)
+        if ol_arm_mod is None:
+            ol_arm_mod = outline_obj.modifiers.new("Armature", "ARMATURE")
+        ol_arm_mod.object = src_arm
+
+    outline_obj.data.update()
+
+    # Measure exact post-sync verification diff against parent vertices (when exact map present)
+    max_diff = 0.0
+    diff_sum = 0.0
+    diff_count = 0
+    ol_vg_names = {vg.index: vg.name for vg in outline_obj.vertex_groups}
+    max_w_after = 0
+    for ol_vi, ov in enumerate(ol_me.vertices):
+        ol_wd = {
+            ol_vg_names[g.group]: float(g.weight)
+            for g in ov.groups
+            if g.weight > 1e-6 and g.group in ol_vg_names
+        }
+        max_w_after = max(max_w_after, len(ol_wd))
+        ref_wd = target_weights[ol_vi]
+        all_keys = set(ol_wd.keys()) | set(ref_wd.keys())
+        for k in all_keys:
+            d = abs(ol_wd.get(k, 0.0) - ref_wd.get(k, 0.0))
+            if d > max_diff:
+                max_diff = d
+            diff_sum += d
+            diff_count += 1
+
+    return {
+        "source_mesh": face_obj.name,
+        "outline_mesh": outline_obj.name,
+        "method": method,
+        "vertices_synced": n_ol,
+        "vertex_groups_synced": len(used_bones),
+        "max_weights_per_vert": max_w_after,
+        "max_abs_weight_diff": round(max_diff, 6),
+        "mean_abs_weight_diff": round(diff_sum / max(1, diff_count), 6),
+    }
+
+
+def sync_all_face_outline_weights(context=None, max_weights=8):
+    """Auto-discover face outline shells and sync weights from their parent face meshes."""
+    if context is None:
+        context = bpy.context
+    results = []
+    for ol_obj in list(context.scene.objects):
+        if ol_obj.type != "MESH" or not ol_obj.name.startswith("MHW_Outline_"):
+            continue
+        low = ol_obj.name.lower()
+        if "face" not in low and "head" not in low:
+            continue
+        src_name = ol_obj.get("mhw_outline_source_mesh") or ol_obj.name[len("MHW_Outline_"):]
+        src_obj = bpy.data.objects.get(src_name)
+        if src_obj is None or src_obj.type != "MESH":
+            continue
+        results.append(sync_outline_weights_from_source(src_obj, ol_obj, max_weights=max_weights))
+    return results

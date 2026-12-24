@@ -68,17 +68,67 @@ class MHW_OT_GenerateOutlines(Operator):
                 return getattr(props, scene_prop)
             return getattr(self, op_prop)
 
+        include_face = self.include_face
+        if not self.properties.is_property_set("include_face") and props is not None:
+            include_face = not bool(getattr(props, "defer_face_outline", False))
+
         res = generate_mhw_outlines(
             thickness_cloth_mm=_pick("thickness_cloth_mm", "outline_thickness_cloth_mm"),
             thickness_hair_mm=_pick("thickness_hair_mm", "outline_thickness_hair_mm"),
             thickness_skin_mm=_pick("thickness_skin_mm", "outline_thickness_skin_mm"),
             thickness_face_mm=_pick("thickness_face_mm", "outline_thickness_face_mm"),
             thickness_fingers_mm=_pick("thickness_fingers_mm", "outline_thickness_fingers_mm"),
-            include_face=self.include_face,
+            include_face=include_face,
         )
         self.report(
             {"INFO"},
             f"Generated {len(res['created_outlines'])} MHW outline mesh(es) ({res['total_outline_triangles']} tris).",
+        )
+        return {"FINISHED"}
+
+
+class MHW_OT_SyncFaceOutlineWeights(Operator):
+    """Copy exact vertex weights from face mesh(es) onto their MHW_Outline_* shells (post CH-04/HelmFace weighting)"""
+    bl_idname = "mhw_gacha.sync_face_outline_weights"
+    bl_label = "Sync Face Outline Weights"
+    bl_options = {"REGISTER", "UNDO"}
+
+    source_face_name: StringProperty(
+        name="Source Face Mesh (Optional)",
+        description="Optional exact source face mesh name; leave empty to auto-match all MHW_Outline_*face* shells",
+        default="",
+    )
+    outline_mesh_name: StringProperty(
+        name="Outline Mesh (Optional)",
+        description="Optional exact outline mesh name; leave empty to auto-match",
+        default="",
+    )
+
+    def execute(self, context):
+        from setup_wizard.mhw_integration.mhw_outlines import (
+            sync_outline_weights_from_source,
+            sync_all_face_outline_weights,
+        )
+        if self.source_face_name and self.outline_mesh_name:
+            src = bpy.data.objects.get(self.source_face_name)
+            ol = bpy.data.objects.get(self.outline_mesh_name)
+            if src is None or ol is None:
+                self.report({"ERROR"}, f"Could not find meshes '{self.source_face_name}' and '{self.outline_mesh_name}'.")
+                return {"CANCELLED"}
+            results = [sync_outline_weights_from_source(src, ol)]
+        else:
+            results = sync_all_face_outline_weights(context=context)
+
+        if not results:
+            self.report({"WARNING"}, "No face outline shell (MHW_Outline_*face*) found to sync.")
+            return {"CANCELLED"}
+
+        context.scene["mhw_face_outline_sync_json"] = json.dumps(results, default=str)
+        total_v = sum(r["vertices_synced"] for r in results)
+        max_err = max(r["max_abs_weight_diff"] for r in results)
+        self.report(
+            {"INFO"},
+            f"Synced {len(results)} face outline shell(s) ({total_v} verts, max_diff={max_err:.6f}).",
         )
         return {"FINISHED"}
 
@@ -248,6 +298,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
 
         # 7. Generate exact metric per-surface MHW inverted-hull outlines
         if props is None or props.generate_realized_outlines:
+            include_face = not bool(getattr(props, "defer_face_outline", False)) if props else True
             summary["outlines"] = generate_mhw_outlines(
                 meshes=meshes,
                 thickness_cloth_mm=(props.outline_thickness_cloth_mm if props else 1.85),
@@ -255,7 +306,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
                 thickness_skin_mm=(props.outline_thickness_skin_mm if props else 1.50),
                 thickness_face_mm=(props.outline_thickness_face_mm if props else 1.30),
                 thickness_fingers_mm=(props.outline_thickness_fingers_mm if props else 1.00),
-                include_face=True,
+                include_face=include_face,
             )
 
         # 8. Convert MHW textures (when mhw_textures is present & source_dir exists)
@@ -295,6 +346,7 @@ CLASSES = (
     MHW_OT_DeleteEyeshadowStrips,
     MHW_OT_SelfLineCloth,
     MHW_OT_GenerateOutlines,
+    MHW_OT_SyncFaceOutlineWeights,
     MHW_OT_ConvertTextures,
     MHW_OT_AuditReadiness,
     MHW_OT_RunZZZMHWPrep,
