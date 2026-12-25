@@ -679,8 +679,8 @@ def generate_mhw_outlines(
         # Clean to 1 UV map (UV0) and remove color mask attributes
         uvs = me.uv_layers
         if len(uvs) > 1:
-            for uv in list(uvs)[1:]:
-                uvs.remove(uv)
+            for uv_name in [uv.name for uv in uvs][1:]:
+                uvs.remove(uvs[uv_name])
         if len(uvs) == 1:
             uvs[0].name = "UV0"
         elif len(uvs) == 0:

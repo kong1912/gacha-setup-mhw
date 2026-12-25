@@ -382,10 +382,10 @@ def strip_extra_uvs_to_uv0(meshes=None):
         keep_uv = uvs.get("UV0") or uvs.get("UVMap") or uvs[0]
         keep_name = keep_uv.name
         removed = 0
-        for uv in list(uvs):
-            if uv.name != keep_name:
-                uvs.remove(uv)
-                removed += 1
+        # Collect names first: in Blender 4.5 removing a layer invalidates the other references.
+        for uv_name in [uv.name for uv in uvs if uv.name != keep_name]:
+            uvs.remove(uvs[uv_name])
+            removed += 1
         uvs[0].name = "UV0"
         uvs.active_index = 0
         stripped_counts[obj.name] = removed
