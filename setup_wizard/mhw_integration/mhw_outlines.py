@@ -314,6 +314,7 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
 
 
 _BLINK_KEYS = re.compile(r"blink|clos|wink|biyan|eyesclo|まばたき|ウィンク|半闭|闭眼|^(?:jt)?eye\d+$", re.I)
+_MOUTH_KEYS = re.compile(r"^m_|mouth|lip|jaw", re.I)  # "M_Close" closes the mouth, not the eyes
 _EYE_MATERIAL = re.compile(r"eye(?!brow|_?lash|_?shadow|_?mask)|iris|pupil", re.I)
 _FACE_DETAIL = re.compile(r"eye|iris|pupil|brow|lash|teeth|tooth|tongue|mouth|highlight|gaogaung|gaoguang", re.I)
 
@@ -353,6 +354,15 @@ def _eye_centers(face_obj, arm):
     return [inv @ (arm.matrix_world @ b.head_local) for b in loose]
 
 
+_RAYS = [Vector((math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)))
+         for e in (-1.2, -0.7, -0.2, 0.2, 0.7, 1.2) for a in (k * math.pi / 6 for k in range(12))]
+
+
+def _is_enclosed(face_tree, co):
+    """True when no ray from this point gets out of the face, so the point is inside the closed mouth."""
+    return all(face_tree.ray_cast(co + d * 0.0008, d, 1.0)[0] is not None for d in _RAYS)
+
+
 def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.00015):
     """Identify face vertices excluded from outline shells per ``outlines-cel-shading.md`` §4A.
 
@@ -362,7 +372,7 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
     3. Eye-socket proximity (< 3.2 cm from Eye_L/Eye_R and forward-facing ``smooth_n.y < -0.15``).
     4. Frontal nose & mouth box (``|x| < 3.0 cm``, ``eye_z-6.0 cm < z < eye_z+0.8 cm``,
        ``y < eye_y+1.5 cm``, ``smooth_n.y < -0.30``).
-    5. Mouth interior / teeth / tongue / eye weighted vertices (> 0.25) and jaw-open morphs (> 2 mm).
+    5. Mouth interior / teeth / tongue / eye weighted vertices (> 0.25) and enclosed jaw-open morphs (> 2 mm).
     """
     me = face_obj.data
     excluded = set()
@@ -407,7 +417,7 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
         basis = me.shape_keys.key_blocks[0]
         blink_keys = [
             kb for kb in me.shape_keys.key_blocks[1:]
-            if _BLINK_KEYS.search(kb.name)
+            if _BLINK_KEYS.search(kb.name) and not _MOUTH_KEYS.search(kb.name)
         ]
         for kb in blink_keys:
             for vi, (p, b) in enumerate(zip(kb.data, basis.data)):
@@ -458,13 +468,15 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
                     stats["nose_mouth_excluded"] += 1
                 excluded.add(vi)
 
-        # 5b. Jaw-open morph vertices inside mouth box
+        # 5b. Jaw-open morph vertices inside mouth box. A wide jaw also moves the chin: that keeps its line
+        face_tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
         for vi in jaw_verts:
             v = me.vertices[vi]
             if (
                 abs(v.co.x) < 0.032
                 and (eye_z - 0.068) < v.co.z < (eye_z - 0.015)
                 and v.co.y > (eye_y - 0.035)
+                and _is_enclosed(face_tree, v.co)
             ):
                 if vi not in excluded:
                     stats["mouth_interior_excluded"] += 1
@@ -522,12 +534,6 @@ def _delete_enclosed_parts(bm, face_tree):
     They are invisible at rest but show as dark strips in the open mouth. A part is inside when no ray
     from any of its vertices gets out of the face.
     """
-    rays = [Vector((math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)))
-            for e in (-1.2, -0.7, -0.2, 0.2, 0.7, 1.2) for a in (k * math.pi / 6 for k in range(12))]
-
-    def enclosed(co):
-        return all(face_tree.ray_cast(co + d * 0.0008, d, 1.0)[0] is not None for d in rays)
-
     seen, inside = set(), []
     for start in bm.verts:
         if start in seen:
@@ -542,7 +548,7 @@ def _delete_enclosed_parts(bm, face_tree):
                 if other not in seen:
                     seen.add(other)
                     todo.append(other)
-        if all(enclosed(v.co) for v in part):
+        if all(_is_enclosed(face_tree, v.co) for v in part):
             inside += part
     if inside:
         bmesh.ops.delete(bm, geom=inside, context="VERTS")
