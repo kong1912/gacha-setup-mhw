@@ -87,14 +87,14 @@ def check_skeleton(pieces, add):
         add(FIX, f"Points that follow no hunter bone: {_names(lost)}", "Give them the weights of the part next to them")
     if foreign:
         add(FIX, f"Weights on bones the game does not have: {_names(foreign)}",
-            "Run One-Click Convert World Model, then Split Physics Bones")
+            "Run One-Click Convert World Model, then Rename Physics Bones")
     if not missing and not lost and not foreign:
         add(GOOD, "Every point follows a hunter bone")
 
     for arm, col in armatures.values():
         if len(arm.data.bones) > MAX_BONES:
             add(FIX, f"{col.name} has {len(arm.data.bones)} bones, the limit is {MAX_BONES}",
-                "Split Physics Bones again, or simplify the chains")
+                "Rename Physics Bones again, or simplify the chains")
         head = arm.data.bones.get(HEAD_BONE)
         if head and abs((arm.matrix_world @ head.head_local).z - HEAD_HEIGHT) > 0.03:
             add(FIX, f"{arm.name}: the head is not at the height of the hunter's head",
@@ -204,15 +204,15 @@ def check_face(pieces, add):
 def check_physics(scene, add):
     chains = find_chains(scene)
     if not chains:
-        add(LOOK, "No cloth or hair physics", "Split Physics Bones, Auto-Create CTC Chains, Set Cloth and Hair Physics")
+        add(LOOK, "No cloth or hair physics", "Rename Physics Bones, One-Click Create Chain, Set Cloth and Hair Physics")
         return
     blocked = [b for c in chains for b in c.bones if _bone_id(b) in BLOCKED_BONES]
     if blocked:
-        add(FIX, f"Physics on bone numbers the game keeps for itself: {_names(blocked)}", "Run Split Physics Bones again")
+        add(FIX, f"Physics on bone numbers the game keeps for itself: {_names(blocked)}", "Run Rename Physics Bones again")
     limbs = [b for c in chains for b in c.bones if _bone_id(b) is not None and _bone_id(b) < FIRST_PHYSICS_BONE]
     if limbs:
         add(FIX, f"Physics on the hunter's own bones, limbs will flop: {_names(limbs)}",
-            "Delete the CTC chains, then run Auto-Create CTC Chains with 'Create Directly' ticked")
+            "Delete the CTC chains, then press One-Click Create Chain with 'Create Directly' ticked")
     if len(chains) > 5 and len({round(c.obj.mhw_ctc_chain.Gravity[1], 3) for c in chains}) == 1:
         add(FIX, "All chains still have the same settings", "Press Set Cloth and Hair Physics")
     else:
@@ -258,7 +258,7 @@ def check_scene(scene):
 
     pieces = _pieces()
     if not pieces:
-        add(FIX, "No armor pieces found", "Run One-Click Convert World Model and Split Physics Bones first")
+        add(FIX, "No armor pieces found", "Run One-Click Convert World Model and Rename Physics Bones first")
         return lines
     check_skeleton(pieces, add)
     check_materials(pieces, add)

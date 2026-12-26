@@ -172,7 +172,7 @@ class MHW_OT_SetUpEyes(Operator):
         ready = [o for o in eyes if (arm := _armature_of(o)) and wanted <= {b.name for b in arm.data.bones}]
         if not ready:
             self.report({"ERROR"}, "The eyes are not on a skeleton with eye bones yet. Put the face on the helm "
-                                   "skeleton and press Add Facial Bones in Modding Toolkit first.")
+                                   "skeleton and press One-Click Add Facial Bones in Modding Toolkit first.")
             return {"CANCELLED"}
         if any(set(EYE_BONES.values()) & {g.name for g in o.vertex_groups} for o in ready):
             self.report({"ERROR"}, "The irises already follow the eye bones.")
