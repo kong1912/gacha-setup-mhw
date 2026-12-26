@@ -332,6 +332,43 @@ assert abs(drop("ウィンク２", 1) - 0.001) < 1e-6 and drop("ウィンク２"
 assert abs(drop("あ", 1) - 0.012) < 1e-6, "a shape that is already big is not boosted"
 assert abs(drop("う", 1) - 0.0015) < 1e-6, "a small one is"
 
+# Eyes: only the round irises follow the eye bones, moved just far enough to stay in front of the whites
+from setup_wizard.mhw_integration import mhw_eyes  # noqa: E402
+
+helm = bpy.data.objects.new("helm", bpy.data.armatures.new("helm"))
+bpy.context.scene.collection.objects.link(helm)
+bpy.context.view_layer.objects.active = helm
+bpy.ops.object.mode_set(mode="EDIT")
+for bone, x, y, z in (("MhBone_004", 0, 0, 1.4), ("MhBone_315", 0.03, 0.0, 1.5), ("MhBone_328", -0.03, 0.0, 1.5)):
+    eb = helm.data.edit_bones.new(bone)
+    eb.head, eb.tail = (x, y, z), (x, y, z + 0.02)
+bpy.ops.object.mode_set(mode="OBJECT")
+verts, faces = [], []
+for x in (0.03, -0.03):
+    for half_w, half_h, y, n in ((0.018, 0.012, -0.079, 24), (0.009, 0.009, -0.080, 16)):
+        faces.append(list(range(len(verts), len(verts) + n)))
+        verts += [(x + half_w * np.cos(a), y, 1.5 + half_h * np.sin(a)) for a in np.linspace(0, 2 * np.pi, n, False)]
+me = bpy.data.meshes.new("eye")
+me.from_pydata(verts, [], faces)
+me.materials.append(bpy.data.materials.new("MI_LinEye"))
+eye = bpy.data.objects.new("eye", me)
+bpy.context.scene.collection.objects.link(eye)
+eye.shape_key_add(name="Basis")
+try:
+    bpy.ops.mhw_gacha.set_up_eyes()
+    raise AssertionError("eyes without eye bones must be refused")
+except RuntimeError as error:
+    assert "Add Facial Bones" in str(error)
+eye.parent = helm
+assert bpy.ops.mhw_gacha.set_up_eyes() == {"FINISHED"}
+iris = D["eye_Iris"]
+assert len(eye.data.vertices) == 48 and len(iris.data.vertices) == 32
+assert [g.name for g in eye.vertex_groups] == ["MhBone_004"]
+for v in iris.data.vertices:
+    weights = {iris.vertex_groups[g.group].name: round(g.weight, 3) for g in v.groups}
+    assert weights == {"MhBone_004": 0.7, "MhBone_315" if v.co.x > 0 else "MhBone_328": 0.3}
+    assert -0.0845 < v.co.y < -0.080 and iris.data.shape_keys.key_blocks[0].data[v.index].co == v.co
+
 # A pack saved in an idle animation comes back to the pose it was skinned in
 arm.pose.bones["Flap_01"].location = (0, 0, 1)
 assert mhw_intake._clear_pose(bpy.context, arm) == 1 and arm.pose.bones["Flap_01"].location.length == 0
