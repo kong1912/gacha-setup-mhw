@@ -366,8 +366,11 @@ assert len(eye.data.vertices) == 48 and len(iris.data.vertices) == 32
 assert [g.name for g in eye.vertex_groups] == ["MhBone_004"]
 for v in iris.data.vertices:
     weights = {iris.vertex_groups[g.group].name: round(g.weight, 3) for g in v.groups}
-    assert weights == {"MhBone_004": 0.7, "MhBone_315" if v.co.x > 0 else "MhBone_328": 0.3}
-    assert -0.0845 < v.co.y < -0.080 and iris.data.shape_keys.key_blocks[0].data[v.index].co == v.co
+    assert weights == {"MhBone_004": 0.8, "MhBone_315" if v.co.x > 0 else "MhBone_328": 0.2}
+    assert abs(v.co.y + 0.080) < 1e-6  # the irises stay where they were, or they are drawn over the eyelids
+for v in eye.data.vertices:  # the whites make room instead
+    assert eye.data.shape_keys.key_blocks[0].data[v.index].co == v.co
+assert -0.079 < eye.data.vertices[0].co.y < -0.074
 
 # A pack saved in an idle animation comes back to the pose it was skinned in
 arm.pose.bones["Flap_01"].location = (0, 0, 1)

@@ -2,6 +2,9 @@
 
 The whites stay on the head and only the irises share the eye bones. MHW places those bones for a realistic
 round eyeball, so flat anime irises get a part of the movement; the full movement would push them out of the eye.
+
+A turning iris would sink into the whites. The whites move back to make room, never the iris forward: in front of its
+own place it is drawn on top of the eyelids (seen in game on Chisa, December 2026).
 """
 
 import math
@@ -19,7 +22,7 @@ EYE_BONES = {1: "MhBone_315", -1: "MhBone_328"}  # her left side is +X
 IRIS_SUFFIX = "_Iris"
 IRIS_MAX_WIDTH = 0.75  # of the widest part of the eye: whites and lid shadows are wider than this
 GAZE_DEG = [(25 * math.cos(a), 15 * math.sin(a)) for a in (k * math.pi / 4 for k in range(8))]  # yaw, pitch
-FORWARD_STEPS_MM = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]  # more than 3 pokes through closed eyelids
+ROOM_STEPS_MM = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
 IRIS_EDGE = 1.05  # highlights and iris pieces count when their middle is inside the disc
 
 
@@ -80,11 +83,8 @@ def find_iris_vertices(me):
     return found
 
 
-def measure_forward_mm(eye, sides, armature, iris_share):
-    """Smallest distance that keeps every iris point in front of the whites wherever she looks.
-
-    More than needed is not better: the iris then shows on top of the eyelid.
-    """
+def measure_room_mm(eye, sides, armature, iris_share):
+    """How far the whites must move back so that every iris point stays in front of them wherever she looks."""
     world = eye.matrix_world
     whites = set(range(len(eye.data.vertices))) - {i for ids in sides.values() for i in ids}
     points = [world @ v.co for v in eye.data.vertices]
@@ -96,11 +96,11 @@ def measure_forward_mm(eye, sides, armature, iris_share):
         for yaw, pitch in GAZE_DEG:
             turn = Matrix.Rotation(math.radians(yaw), 3, "Z") @ Matrix.Rotation(math.radians(pitch), 3, "X")
             turned += [points[i].lerp(turn @ (points[i] - pivot) + pivot, iris_share) for i in ids]
-    for mm in FORWARD_STEPS_MM:
+    for mm in ROOM_STEPS_MM:
         step = forward * (mm / 1000.0 + 1e-5)
         if all(tree.ray_cast(p + step, forward, 0.05)[0] is None for p in turned):
             return mm
-    return FORWARD_STEPS_MM[-1]
+    return ROOM_STEPS_MM[-1]
 
 
 def _keep_only(obj, keep):
@@ -113,15 +113,15 @@ def _keep_only(obj, keep):
     obj.data.update()
 
 
-def set_up_eyes(eye, armature, iris_share, forward_mm=0.0):
+def set_up_eyes(eye, armature, iris_share, room_mm=0.0):
     """Split the irises from an eye mesh and weight both.
 
-    ``forward_mm`` 0 measures the distance. Returns ``(iris object, distance in mm)``, or None without irises.
+    ``room_mm`` 0 measures the distance. Returns ``(iris object, distance in mm)``, or None without irises.
     """
     sides = find_iris_vertices(eye.data)
     if len(sides) != 2:
         return None
-    forward_mm = forward_mm or measure_forward_mm(eye, sides, armature, iris_share)
+    room_mm = room_mm or measure_room_mm(eye, sides, armature, iris_share)
     iris_ids = {i for ids in sides.values() for i in ids}
     iris = eye.copy()
     iris.data = eye.data.copy()
@@ -132,9 +132,9 @@ def set_up_eyes(eye, armature, iris_share, forward_mm=0.0):
     _keep_only(iris, iris_ids)
     _keep_only(eye, rest)
 
-    move = iris.matrix_world.to_3x3().inverted() @ Vector((0.0, -forward_mm / 1000.0, 0.0))
-    blocks = iris.data.shape_keys.key_blocks if iris.data.shape_keys else []
-    for points in [iris.data.vertices] + [kb.data for kb in blocks]:
+    move = eye.matrix_world.to_3x3().inverted() @ Vector((0.0, room_mm / 1000.0, 0.0))  # +Y is into the head
+    blocks = eye.data.shape_keys.key_blocks if eye.data.shape_keys else []
+    for points in [eye.data.vertices] + [kb.data for kb in blocks]:
         for p in points:
             p.co += move
 
@@ -145,7 +145,7 @@ def set_up_eyes(eye, armature, iris_share, forward_mm=0.0):
     for side, bone in EYE_BONES.items():
         ids = [v.index for v in iris.data.vertices if v.co.x * side > 0]
         iris.vertex_groups.new(name=bone).add(ids, iris_share, "REPLACE")
-    return iris, forward_mm
+    return iris, room_mm
 
 
 class MHW_OT_SetUpEyes(Operator):
@@ -156,9 +156,9 @@ class MHW_OT_SetUpEyes(Operator):
 
     iris_share: FloatProperty(
         name="Eye Movement", description="How much of the game's eye movement the irises follow",
-        default=0.3, min=0.0, max=1.0, subtype="FACTOR")
-    forward_mm: FloatProperty(
-        name="Iris Forward (mm)", description="Distance the irises move so that they stay in front of the whites. 0 = measure it",
+        default=0.2, min=0.0, max=1.0, subtype="FACTOR")
+    room_mm: FloatProperty(
+        name="Whites Back (mm)", description="Distance the whites move back so that they never cover the irises. 0 = measure it",
         default=0.0, min=0.0, max=8.0)
 
     def execute(self, context):
@@ -177,11 +177,11 @@ class MHW_OT_SetUpEyes(Operator):
         if any(set(EYE_BONES.values()) & {g.name for g in o.vertex_groups} for o in ready):
             self.report({"ERROR"}, "The irises already follow the eye bones.")
             return {"CANCELLED"}
-        made = [i for i in (set_up_eyes(o, _armature_of(o), self.iris_share, self.forward_mm) for o in ready) if i]
+        made = [i for i in (set_up_eyes(o, _armature_of(o), self.iris_share, self.room_mm) for o in ready) if i]
         if not made:
             self.report({"ERROR"}, "Could not tell the irises from the whites. Separate them by hand.")
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Irises follow {self.iris_share:.0%} of the eye movement, moved {made[0][1]:.1f} mm forward.")
+        self.report({"INFO"}, f"Irises follow {self.iris_share:.0%} of the eye movement, whites moved {made[0][1]:.1f} mm back.")
         return {"FINISHED"}
 
 
