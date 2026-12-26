@@ -433,4 +433,36 @@ for kind, c in chains.items():
 assert mhw_physics.angle_limits(chains["SIDE_HAIR"], "SIDE_HAIR") == [2.0, 8.0]
 # 10.07 cm from the ball centre to the nearest joint, less the joint radius and the clearance
 assert abs(mhw_physics.head_ball_radius(hunter, [chains["BANGS"]]) - (math.hypot(9.5, 3.35) - 0.7)) < 0.01
+# Check My Mod: a clean piece passes, each mistake is named
+from setup_wizard.mhw_integration import mhw_check  # noqa: E402
+
+assert [line[0] for line in mhw_check.check_scene(bpy.context.scene)] == ["FIX"]  # no armor pieces yet
+piece = bpy.data.collections.new("f_body.mod3")
+piece["~TYPE"] = "MHW_MOD3_COLLECTION"
+bpy.context.scene.collection.children.link(piece)
+me = bpy.data.meshes.new("part")
+me.from_pydata([(0, 0, 0.5), (0.1, 0, 0.5), (0, 0, 0.6)], [], [(0, 1, 2)])
+matte = bpy.data.materials.new("Lin_Face")
+matte.use_nodes = True
+rough = matte.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+rough.default_value = 1.0
+me.materials.append(matte)
+part = bpy.data.objects.new("part", me)
+piece.objects.link(part)
+part.vertex_groups.new(name="MhBone_004").add([0, 1, 2], 1.0, "REPLACE")
+part.modifiers.new("Armature", "ARMATURE").object = hunter
+part.shape_key_add(name="Basis")
+smile = part.shape_key_add(name="smile")
+smile.value = 0.0
+
+
+def to_fix():
+    return " | ".join(what for level, what, _ in mhw_check.check_scene(bpy.context.scene) if level == "FIX")
+
+
+assert to_fix() == ""
+rough.default_value, smile.value = 0.5, 1.0
+part.vertex_groups[0].remove([0])
+assert all(text in to_fix() for text in ("Shiny", "left switched on", "part (1 points)")), to_fix()
+assert bpy.ops.mhw_gacha.check_my_mod() == {"FINISHED"}
 print("PASS mhw_mode")

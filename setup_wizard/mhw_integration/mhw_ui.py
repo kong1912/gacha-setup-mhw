@@ -32,6 +32,9 @@ class MHW_PT_IcebornePipeline(Panel):
         phys.operator("mhw_gacha.set_physics", text="Set Cloth and Hair Physics", icon="FORCE_WIND").kind = "AUTO"
         phys.operator_menu_enum("mhw_gacha.set_physics", "kind", text="Set Selected Chains As", icon="RESTRICT_SELECT_OFF")
         phys.operator("mhw_gacha.add_head_ball", text="Add Head Ball", icon="MESH_UVSPHERE")
+
+        layout.separator()
+        layout.operator("mhw_gacha.check_my_mod", text="Check My Mod", icon="VIEWZOOM")
         col.operator("mhw_gacha.add_bone_templates", text="Add Bone Templates to Modding Toolkit", icon="BONE_DATA")
 
         opts = layout.box()
