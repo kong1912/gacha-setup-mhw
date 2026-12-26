@@ -423,7 +423,7 @@ hunter = bpy.data.objects.new("Hunter", data)
 bpy.context.scene.collection.objects.link(hunter)
 bpy.context.view_layer.objects.active = hunter
 bpy.ops.object.mode_set(mode="EDIT")
-for name, z in (("MhBone_002", 0.2), ("MhBone_004", 0.5)):
+for name, z in (("MhBone_002", 0.2), ("MhBone_004", 0.5), ("MhBone_300", 0.6)):
     bone = data.edit_bones.new(name)
     bone.head, bone.tail = (0, 0, z), (0, 0, z + 0.1)
 bpy.ops.object.mode_set(mode="OBJECT")
@@ -478,7 +478,33 @@ def to_fix():
     return " | ".join(what for level, what, _ in mhw_check.check_scene(bpy.context.scene) if level == "FIX")
 
 
+def all_lines():
+    return mhw_check.check_scene(bpy.context.scene)
+
+
 assert to_fix() == ""
+assert not any("bent" in what.lower() or "chain mark" in what.lower() for _, what, _ in all_lines())
+
+# Bent skeleton: pose bones away from identity are reported as FIX
+hunter.pose.bones["MhBone_004"].rotation_mode = "XYZ"
+hunter.pose.bones["MhBone_004"].rotation_euler = (0.25, 0.0, 0.0)
+bpy.context.view_layer.update()
+bent_lines = [line for line in all_lines() if line[0] == "FIX" and "MhBone_004" in line[1]]
+assert bent_lines and "Alt+G, Alt+R, Alt+S" in bent_lines[0][2], all_lines()
+hunter.pose.bones["MhBone_004"].rotation_euler = (0.0, 0.0, 0.0)
+bpy.context.view_layer.update()
+assert to_fix() == ""
+
+# Leftover chain marks: warn on hunter bones (< FIRST_PHYSICS_BONE), ignore physics bones
+hunter.pose.bones["MhBone_300"]["chain_role"] = "head"
+assert not any("chain mark" in what.lower() for _, what, _ in all_lines()), all_lines()
+hunter.pose.bones["MhBone_004"]["chain_role"] = "branch_head"
+mark_lines = [line for line in all_lines() if "chain mark" in line[1].lower()]
+assert mark_lines and "MhBone_004" in mark_lines[0][1] and "MhBone_300" not in mark_lines[0][1], mark_lines
+assert "Clear Mark" in mark_lines[0][2] and "Create Directly" in mark_lines[0][2], mark_lines
+del hunter.pose.bones["MhBone_004"]["chain_role"]
+assert not any("chain mark" in what.lower() for _, what, _ in all_lines()), all_lines()
+
 rough.default_value, smile.value = 0.5, 1.0
 part.vertex_groups[0].remove([0])
 assert all(text in to_fix() for text in ("Shiny", "left switched on", "part (1 points)")), to_fix()
@@ -493,7 +519,8 @@ flop = mhw_physics.Chain(bpy.data.objects.new("flop", None), hunter, ["MhBone_00
 find_chains, mhw_check.find_chains = mhw_check.find_chains, lambda scene: [flop]
 mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
 mhw_check.find_chains = find_chains
-assert any("limbs will flop: MhBone_006" in what and "300" not in what for _, what, _ in messages), messages
+assert any("limbs will flop: MhBone_006" in what and "300" not in what and "Clear Mark" in how
+           for _, what, how in messages), messages
 for name, kinds in (("f_arm.ctc", ("MHW_CTC_CHAIN", "MHW_CCL_CAPSULE")), ("f_body.ctc", ("MHW_CTC_CHAIN",))):
     ctc = bpy.data.collections.new(name)
     ctc["~TYPE"] = "MHW_CTC_COLLECTION"

@@ -19,6 +19,7 @@ OUTLINE_SURFACE = 17  # second Surface Coef number that draws one side only; wit
 MAX_BONES, MAX_VERTICES = 255, 65535  # per piece and per mesh in a mod3 file
 BLOCKED_BONES = range(247, 255)  # numbers the game uses itself
 HEAD_HEIGHT = 0.496  # m above the hips on the hunter skeleton
+POSE_TOLERANCE = 0.0001  # max entry difference from identity on pose bone matrix_basis
 _OUTLINE = re.compile(r"Out(Body|Face|Hair)(\.\d+)?$")
 _SEE_THROUGH = re.compile(r"alpha|sheer|veil|lace|trans", re.I)
 _EYE = re.compile(r"eye(\.\d+)?$", re.I)
@@ -99,6 +100,18 @@ def check_skeleton(pieces, add):
         if head and abs((arm.matrix_world @ head.head_local).z - HEAD_HEIGHT) > 0.03:
             add(FIX, f"{arm.name}: the head is not at the height of the hunter's head",
                 "Run One-Click Convert World Model on the character")
+        if arm.pose:
+            bent = [pb.name for pb in arm.pose.bones
+                    if any(abs(pb.matrix_basis[r][c] - (1.0 if r == c else 0.0)) > POSE_TOLERANCE
+                           for r in range(4) for c in range(4))]
+            if bent:
+                add(FIX, f"{arm.name}: skeleton is bent, export bakes the pose into the mesh: {_names(bent)}",
+                    "Pose Mode, A, Alt+G, Alt+R, Alt+S")
+            marks = [pb.name for pb in arm.pose.bones
+                     if pb.get("chain_role") and _bone_id(pb.name) is not None and _bone_id(pb.name) < FIRST_PHYSICS_BONE]
+            if marks:
+                add(LOOK, f"{arm.name}: leftover chain marks on hunter bones: {_names(marks)}",
+                    "Pose Mode, A, Clear Mark, then One-Click Create Chain with 'Create Directly' ticked")
     for obj in (o for meshes in pieces.values() for o in meshes):
         if len(obj.data.vertices) > MAX_VERTICES:
             add(FIX, f"{obj.name} has {len(obj.data.vertices)} points, the limit is {MAX_VERTICES}",
@@ -212,7 +225,7 @@ def check_physics(scene, add):
     limbs = [b for c in chains for b in c.bones if _bone_id(b) is not None and _bone_id(b) < FIRST_PHYSICS_BONE]
     if limbs:
         add(FIX, f"Physics on the hunter's own bones, limbs will flop: {_names(limbs)}",
-            "Delete the CTC chains, then press One-Click Create Chain with 'Create Directly' ticked")
+            "Delete the CTC chains, then Pose Mode, A, Clear Mark, then One-Click Create Chain with 'Create Directly' ticked")
     if len(chains) > 5 and len({round(c.obj.mhw_ctc_chain.Gravity[1], 3) for c in chains}) == 1:
         add(FIX, "All chains still have the same settings", "Press Set Cloth and Hair Physics")
     else:
