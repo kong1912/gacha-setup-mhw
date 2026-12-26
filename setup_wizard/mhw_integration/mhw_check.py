@@ -11,7 +11,7 @@ from collections import Counter
 import bpy
 from bpy.types import Operator
 
-from .mhw_physics import BALL_OFFSET, HEAD_BONE, _bone_id, _head_balls, find_chains, guess_kind
+from .mhw_physics import FIRST_PHYSICS_BONE, HEAD_BONE, _bone_id, _head_balls, find_chains, guess_kind
 
 FIX, LOOK, GOOD = "FIX", "LOOK", "GOOD"
 ICONS = {FIX: "CANCEL", LOOK: "INFO", GOOD: "CHECKMARK"}
@@ -127,6 +127,13 @@ def check_materials(pieces, add):
         add(LOOK, f"Maybe see-through, but drawn solid: {_names(sorted(solid))}",
             "If it is lace or a veil: connect the picture's Alpha to the shader's Alpha")
 
+    misnamed = [o.name for meshes in pieces.values() for o in meshes
+                if "__" in o.name and o.data.materials and o.data.materials[0]
+                and _base(o.name.split("__", 1)[1]) != _base(o.data.materials[0].name)]
+    if misnamed:
+        add(FIX, f"The export takes the material from the part's name, and it differs: {_names(misnamed)}",
+            "Select the parts and press Rename Meshes in MHW Model Editor")
+
     entries = [o for o in bpy.data.objects if o.get("~TYPE") == "MHW_MRL3_MATERIAL" and o.users_collection
                and hasattr(o, "mhw_mrl3_material")]
     if not entries:
@@ -202,12 +209,18 @@ def check_physics(scene, add):
     blocked = [b for c in chains for b in c.bones if _bone_id(b) in BLOCKED_BONES]
     if blocked:
         add(FIX, f"Physics on bone numbers the game keeps for itself: {_names(blocked)}", "Run Split Physics Bones again")
+    limbs = [b for c in chains for b in c.bones if _bone_id(b) is not None and _bone_id(b) < FIRST_PHYSICS_BONE]
+    if limbs:
+        add(FIX, f"Physics on the hunter's own bones, limbs will flop: {_names(limbs)}",
+            "Delete the CTC chains, then run Auto-Create CTC Chains with 'Create Directly' ticked")
     if len(chains) > 5 and len({round(c.obj.mhw_ctc_chain.Gravity[1], 3) for c in chains}) == 1:
         add(FIX, "All chains still have the same settings", "Press Set Cloth and Hair Physics")
     else:
         add(GOOD, f"{len(chains)} cloth and hair chains have their settings")
     if not any(o.get("~TYPE") == "MHW_CCL_CAPSULE" for o in scene.objects):
         add(FIX, "No body collisions, cloth falls through the body", "Press Create Full Body Collisions")
+    else:
+        _check_collision_files(add)
 
     bangs = [c for c in chains if (c.obj.get("mhw_physics_kind") or guess_kind(c, chains)) == "BANGS"]
     balls = _head_balls(scene)
@@ -215,11 +228,25 @@ def check_physics(scene, add):
         add(FIX, "Nothing keeps the bangs out of the face", "Press Add Head Ball")
     for ball in balls:
         settings = ball.mhw_ccl_collision
-        if any(abs(a - b) > 0.01 for a, b in zip(settings.StartColOffset, settings.EndColOffset)):
-            add(FIX, "The head ball's Start and End Offset are different",
-                "Press Add Head Ball again, or type " + " / ".join(f"{v:g}" for v in BALL_OFFSET) + " in both")
+        if any(abs(a - b) > 0.01 for a, b in zip(settings.StartColOffset, 100 * settings.EndColOffset)):
+            add(FIX, "The head ball would be exported with a wrong end point", "Press Add Head Ball again")
         elif bangs:
             add(GOOD, "The head ball is in place")
+
+
+def _check_collision_files(add):
+    """Every piece reads its own ccl file, but Create Full Body Collisions fills only the active collection."""
+    holds = {}
+    for col in bpy.data.collections:
+        if col.get("~TYPE") == "MHW_CTC_COLLECTION":
+            types = {o.get("~TYPE") for o in col.all_objects}
+            if "MHW_CTC_CHAIN" in types:
+                holds[_base(col.name)] = "MHW_CCL_CAPSULE" in types
+    without = [name for name, has in holds.items() if not has]
+    source = next((name for name, has in holds.items() if has), None)
+    if source and without:
+        add(LOOK, f"No body collisions in {_names(without)}",
+            f"After the export, copy the .ccl file of {source} next to it and give it that piece's name")
 
 
 def check_scene(scene):

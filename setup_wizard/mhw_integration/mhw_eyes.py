@@ -19,7 +19,6 @@ from mathutils.bvhtree import BVHTree
 
 HEAD_BONE = "MhBone_004"
 EYE_BONES = {1: "MhBone_315", -1: "MhBone_328"}  # her left side is +X
-IRIS_SUFFIX = "_Iris"
 IRIS_MAX_WIDTH = 0.75  # of the widest part of the eye: whites and lid shadows are wider than this
 GAZE_DEG = [(25 * math.cos(a), 15 * math.sin(a)) for a in (k * math.pi / 4 for k in range(8))]  # yaw, pitch
 ROOM_STEPS_MM = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
@@ -125,7 +124,8 @@ def set_up_eyes(eye, armature, iris_share, room_mm=0.0):
     iris_ids = {i for ids in sides.values() for i in ids}
     iris = eye.copy()
     iris.data = eye.data.copy()
-    iris.name = iris.data.name = eye.name + IRIS_SUFFIX
+    iris.name = eye.name  # Blender adds a number; the mod3 export reads the game material from the rest of the name
+    iris.data.name = eye.data.name
     for col in eye.users_collection:
         col.objects.link(iris)
     rest = set(range(len(eye.data.vertices))) - iris_ids

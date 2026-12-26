@@ -48,6 +48,7 @@ _SHELL = re.compile(r"^MHW_|_Out(Body|Face|Hair)(\.\d+)?$")
 _BANGS = re.compile(r"bang|fringe", re.I)
 
 BALL_OFFSET = (0.0, 5.65, 1.5)  # sideways, up, forward from the head bone (cm), as in the tested version
+BALL_END_OFFSET = tuple(v / 100 for v in BALL_OFFSET)  # MHW Model Editor writes a ball's hidden end 100 times too far
 BALL_CLEARANCE = 0.1  # between the ball and the surface of the bang joints at rest, as in the tested version
 
 
@@ -292,7 +293,8 @@ class MHW_OT_AddHeadBall(Operator):
             self.report({"ERROR"}, "MHW Model Editor did not create the ball. Is the add-on turned on?")
             return {"CANCELLED"}
         settings = obj.mhw_ccl_collision
-        settings.StartColOffset = settings.EndColOffset = BALL_OFFSET  # one ball: both ends the same
+        settings.StartColOffset = BALL_OFFSET
+        settings.EndColOffset = BALL_END_OFFSET
         settings.ColRadius = radius
         self.report({"INFO"}, f"Head ball {'updated' if balls else 'added'}: radius {radius:.1f}.")
         return {"FINISHED"}

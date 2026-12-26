@@ -361,7 +361,7 @@ except RuntimeError as error:
     assert "Add Facial Bones" in str(error)
 eye.parent = helm
 assert bpy.ops.mhw_gacha.set_up_eyes() == {"FINISHED"}
-iris = D["eye_Iris"]
+iris = D["eye.001"]  # no other addition: the mod3 export reads the material from the name
 assert len(eye.data.vertices) == 48 and len(iris.data.vertices) == 32
 assert [g.name for g in eye.vertex_groups] == ["MhBone_004"]
 for v in iris.data.vertices:
@@ -482,5 +482,27 @@ assert to_fix() == ""
 rough.default_value, smile.value = 0.5, 1.0
 part.vertex_groups[0].remove([0])
 assert all(text in to_fix() for text in ("Shiny", "left switched on", "part (1 points)")), to_fix()
+part.name = "Group_0_Sub_0__Old_Face"
+assert "takes the material from the part's name" in to_fix(), to_fix()
+part.name = "Group_0_Sub_0__Lin_Face.001"
+assert "takes the material" not in to_fix(), to_fix()
+
+# Physics on the hunter's own bones, and collisions in one piece only
+messages = []
+flop = mhw_physics.Chain(bpy.data.objects.new("flop", None), hunter, ["MhBone_006", "MhBone_300"], [], 5, np.zeros((2, 3)), Counter())
+find_chains, mhw_check.find_chains = mhw_check.find_chains, lambda scene: [flop]
+mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
+mhw_check.find_chains = find_chains
+assert any("limbs will flop: MhBone_006" in what and "300" not in what for _, what, _ in messages), messages
+for name, kinds in (("f_arm.ctc", ("MHW_CTC_CHAIN", "MHW_CCL_CAPSULE")), ("f_body.ctc", ("MHW_CTC_CHAIN",))):
+    ctc = bpy.data.collections.new(name)
+    ctc["~TYPE"] = "MHW_CTC_COLLECTION"
+    for kind in kinds:
+        thing = bpy.data.objects.new(kind, None)
+        thing["~TYPE"] = kind
+        ctc.objects.link(thing)
+messages.clear()
+mhw_check._check_collision_files(lambda *line: messages.append(line))
+assert [(what, "f_arm.ctc" in how) for _, what, how in messages] == [("No body collisions in f_body.ctc", True)], messages
 assert bpy.ops.mhw_gacha.check_my_mod() == {"FINISHED"}
 print("PASS mhw_mode")
