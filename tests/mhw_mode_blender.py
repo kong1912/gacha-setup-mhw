@@ -504,5 +504,10 @@ for name, kinds in (("f_arm.ctc", ("MHW_CTC_CHAIN", "MHW_CCL_CAPSULE")), ("f_bod
 messages.clear()
 mhw_check._check_collision_files(lambda *line: messages.append(line))
 assert [(what, "f_arm.ctc" in how) for _, what, how in messages] == [("No body collisions in f_body.ctc", True)], messages
+# The toolkit's default names differ only by Blender's copy number
+messages.clear()
+bpy.data.collections["f_arm.ctc"].name, bpy.data.collections["f_body.ctc"].name = "f_mesh.ctc", "f_mesh.ctc.001"
+mhw_check._check_collision_files(lambda *line: messages.append(line))
+assert [what for _, what, _ in messages] == ["No body collisions in f_mesh.ctc.001"], messages
 assert bpy.ops.mhw_gacha.check_my_mod() == {"FINISHED"}
 print("PASS mhw_mode")

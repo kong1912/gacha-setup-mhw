@@ -241,7 +241,7 @@ def _check_collision_files(add):
         if col.get("~TYPE") == "MHW_CTC_COLLECTION":
             types = {o.get("~TYPE") for o in col.all_objects}
             if "MHW_CTC_CHAIN" in types:
-                holds[_base(col.name)] = "MHW_CCL_CAPSULE" in types
+                holds[col.name] = "MHW_CCL_CAPSULE" in types
     without = [name for name, has in holds.items() if not has]
     source = next((name for name, has in holds.items() if has), None)
     if source and without:
