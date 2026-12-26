@@ -2,7 +2,7 @@
 
 This fork of [PaoloESAN/gacha-setup](https://github.com/PaoloESAN/gacha-setup) (based on its commit `f2efa80`, v3.9.5) adds a switch called **MHW: Iceborne Mode**. It prepares a game character in Blender so it can be turned into a Monster Hunter World: Iceborne armor mod (`.mod3`). With the switch off, the add-on works exactly like the original.
 
-**Status:** checked in Blender 5.3.1 only, with 12 characters from 10 games. **Nothing from it has been seen in game yet.**
+**Status:** looked at in Blender 5.3.1 with 12 characters from 10 games. Two finished characters play in game: Sparxie (Honkai: Star Rail) and Chisa (Wuthering Waves, made with the buttons below). The other games have not been seen in game.
 
 Marks used below: `[measured]` = checked in files or Blender renders, `[untested]` = not checked in game.
 
@@ -77,7 +77,7 @@ Then, in Blender:
 2. Turn on **Gacha Setup (MHW: Iceborne Fork)**. It uses the same folder name as the original Gacha Setup, so installing it replaces the original. All of the original's features are still in it.
 3. In the 3D Viewport press **N**, open the **Gacha Setup** tab, and find the **MHW: Iceborne Pipeline** panel.
 
-Tested in Blender **5.3.1** `[measured]`. Other versions are `[untested]` with this mode.
+Tested in Blender **5.3.1** and **4.5.9** `[measured]`. For a full port use **4.5 LTS**: in 5.3 two buttons of the other add-ons fail (Create Full Body Collisions, angle limits).
 
 ---
 
@@ -126,9 +126,10 @@ It prepares the model; it does **not** make a mod you can install. These steps c
 
 1. Put the model on the hunter skeleton (T-pose, `MhBone_NNN` bones) and split it into armor pieces, one material per mesh.
 2. Set up the face, for example through HelmFace.
-3. Create the CTC chains and body collisions with Modding Toolkit, then press **Set Cloth and Hair Physics** and **Add Head Ball**.
-4. Export `.mod3`, `.mrl3` and `.tex`, for example with MHW Model Editor and Modding Toolkit.
-5. Check the finished zip with `mod_verify.py` from [mhw-model-modding-skills](https://github.com/kong1912/mhw-model-modding-skills), then test it in game.
+3. Create the CTC chains and body collisions with Modding Toolkit, then press **Set Cloth and Hair Physics** and **Add Head Ball**. Before One-Click Create Chain, select all bones in Pose Mode and press **Clear Mark**, or neck, arms and fingers get physics too.
+4. Straighten the skeletons: in Pose Mode `A`, `Alt+G`, `Alt+R`, `Alt+S`. A bent bone is exported as a broken limb.
+5. Export `.mod3`, `.mrl3` and `.tex`, for example with MHW Model Editor and Modding Toolkit.
+6. Check the finished zip with `mod_verify.py` from [mhw-model-modding-skills](https://github.com/kong1912/mhw-model-modding-skills), then test it in game.
 
 Do not use the add-on's own rigging (Rigify / ExpyKit) on a character meant for MHW. MHW: Iceborne Mode turns it off for you.
 
