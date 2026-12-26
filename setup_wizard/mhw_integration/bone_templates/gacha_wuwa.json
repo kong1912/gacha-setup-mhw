@@ -3,7 +3,7 @@
     "name": "Wuthering Waves",
     "type": "X_PRESET",
     "version": "1.0",
-    "description": "Wuthering Waves character bones (Bip001...). Made for gacha-setup-mhw from Chisa.",
+    "description": "Wuthering Waves character bones (Bip001...). Made for gacha-setup-mhw from Chisa, Lynae and Anna.",
     "category": "Gacha games"
   },
   "exclude": [
@@ -61,7 +61,39 @@
       "main": [
         "Bip001Head"
       ],
-      "aux": []
+      "aux": [
+        "Facial_CheekLine_A_01_L",
+        "Facial_CheekLine_A_01_R",
+        "Facial_EyebrowLine_A_01_L",
+        "Facial_EyebrowLine_A_01_R",
+        "Facial_EyebrowLine_B_01_L",
+        "Facial_EyebrowLine_B_01_R",
+        "Facial_EyebrowLine_C_01_L",
+        "Facial_EyebrowLine_C_01_R",
+        "Facial_EyeLine_A_01_L",
+        "Facial_EyeLine_A_01_R",
+        "Facial_EyeLine_B_01_L",
+        "Facial_EyeLine_B_01_R",
+        "Facial_EyeLine_C_01_L",
+        "Facial_EyeLine_C_01_R",
+        "Facial_EyeLine_D_01_L",
+        "Facial_EyeLine_D_01_R",
+        "Facial_FaceLine_A_01_L",
+        "Facial_FaceLine_A_01_M",
+        "Facial_FaceLine_A_01_R",
+        "Facial_FaceLine_B_01_L",
+        "Facial_FaceLine_B_01_R",
+        "Facial_FaceLine_C_01_L",
+        "Facial_FaceLine_C_01_R",
+        "Facial_FaceLine_D_01_L",
+        "Facial_FaceLine_D_01_R",
+        "Facial_MouthLine_A_01_L",
+        "Facial_MouthLine_A_01_M",
+        "Facial_MouthLine_A_01_R",
+        "Facial_MouthLine_B_01_M",
+        "Facial_SqueezeUp_A_01_M",
+        "Facial_SqueezeLow_A_01_M"
+      ]
     },
     "clavicle_L": {
       "main": [
@@ -79,7 +111,8 @@
       "aux": [
         "Bip001LUpArmTwist",
         "Bip001LUpArmTwist1",
-        "Bip001LUpArmTwist2"
+        "Bip001LUpArmTwist2",
+        "Bone_UpArmTwist3_L"
       ]
     },
     "forearm_L": {
@@ -106,7 +139,8 @@
       ],
       "aux": [
         "Bip001LThighTwist",
-        "Bip001LThighTwist1"
+        "Bip001LThighTwist1",
+        "Bone_ThighTwist2_L"
       ]
     },
     "shin_L": {
@@ -116,6 +150,7 @@
       ],
       "aux": [
         "Bip001_L_CalfTwist",
+        "Bone_Calf_L",
         "Bip001_L_Knee_F",
         "Bip001_L_Knee_B"
       ]
@@ -125,15 +160,16 @@
         "Bip001LFoot"
       ],
       "aux": [
-        "Bone_Other011_L",
-        "Bone_Other012_L"
+        "Bone_Foot_L"
       ]
     },
     "toe_L": {
       "main": [
         "Bip001LToe0"
       ],
-      "aux": []
+      "aux": [
+        "Bone_Toe001_L"
+      ]
     },
     "thumb_01_L": {
       "main": [
@@ -241,7 +277,8 @@
       "aux": [
         "Bip001RUpArmTwist",
         "Bip001RUpArmTwist1",
-        "Bip001RUpArmTwist2"
+        "Bip001RUpArmTwist2",
+        "Bone_UpArmTwist3_R"
       ]
     },
     "forearm_R": {
@@ -268,7 +305,8 @@
       ],
       "aux": [
         "Bip001RThighTwist",
-        "Bip001RThighTwist1"
+        "Bip001RThighTwist1",
+        "Bone_ThighTwist2_R"
       ]
     },
     "shin_R": {
@@ -278,6 +316,7 @@
       ],
       "aux": [
         "Bip001_R_CalfTwist",
+        "Bone_Calf_R",
         "Bip001_R_Knee_F",
         "Bip001_R_Knee_B"
       ]
@@ -287,15 +326,16 @@
         "Bip001RFoot"
       ],
       "aux": [
-        "Bone_Other011_R",
-        "Bone_Other012_R"
+        "Bone_Foot_R"
       ]
     },
     "toe_R": {
       "main": [
         "Bip001RToe0"
       ],
-      "aux": []
+      "aux": [
+        "Bone_Toe001_R"
+      ]
     },
     "thumb_01_R": {
       "main": [
