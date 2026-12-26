@@ -220,6 +220,14 @@ class MHW_OT_RunZZZMHWPrep(Operator):
     clear_scene_first: BoolProperty(name="Clear Scene Before Import", default=False)
     bake_root_transforms: BoolProperty(name="Bake Root Transforms", default=True)
     report_output_path: StringProperty(name="Summary JSON Path", default="", subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.uemodel;*.fbx;*.zip;*.7z", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        # Nothing to prepare yet: ask for the model instead of doing nothing
+        if not self.filepath and not any(o.type == "ARMATURE" for o in context.scene.objects):
+            context.window_manager.fileselect_add(self)
+            return {"RUNNING_MODAL"}
+        return self.execute(context)
 
     def execute(self, context):
         from setup_wizard.mhw_integration.mhw_intake import (
@@ -238,6 +246,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
             game_of,
             split_combined_meshes,
             mark_see_through_faces,
+            set_up_base_materials,
         )
 
         props = _get_props(context)
@@ -299,6 +308,7 @@ class MHW_OT_RunZZZMHWPrep(Operator):
         # Face, hair and body apart, and a note on every face you can look through
         meshes, summary["split_meshes"] = split_combined_meshes(meshes, metadata)
         summary["see_through"] = mark_see_through_faces(meshes, metadata)
+        summary["materials"] = set_up_base_materials(meshes, metadata)
 
         # 4. Delete ZZZ upper-eyelid shadow overlay strips (other games keep them in a material of their own)
         if (props is None or props.delete_eyeshadow_strips) and game in ("ZENLESS_ZONE_ZERO", "UNKNOWN"):
@@ -363,6 +373,10 @@ class MHW_OT_RunZZZMHWPrep(Operator):
             with open(self.report_output_path, "w", encoding="utf-8") as f:
                 json.dump(summary, f, indent=2, default=str)
 
+        if game == "UNKNOWN":
+            self.report({"WARNING"}, "MHW prep finished, but found no material files, so the parts are not sorted and "
+                                     "have no pictures. Start with an empty scene and let this button import the model.")
+            return {"FINISHED"}
         self.report({"INFO"}, f"MHW: Iceborne prep completed ({summary['game']}).")
         return {"FINISHED"}
 

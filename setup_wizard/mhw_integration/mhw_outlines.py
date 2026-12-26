@@ -18,9 +18,11 @@ Implements the verified MHW cel-shading outline algorithm from
 """
 
 from collections import defaultdict
+import math
 import re
 import bpy
 import bmesh
+import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
@@ -484,6 +486,69 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
     return excluded, stats
 
 
+def _face_shape_offsets(me):
+    """``{shape name: how far it moves every vertex}`` for the shapes of a face."""
+    if not me.shape_keys:
+        return {}
+
+    def coords(kb):
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        kb.data.foreach_get("co", co)
+        return co.reshape(-1, 3)
+
+    basis = coords(me.shape_keys.key_blocks[0])
+    return {kb.name: coords(kb) - basis for kb in me.shape_keys.key_blocks[1:]}
+
+
+def _add_face_shapes(shell, offsets, parents):
+    """Give a face outline the shapes of its face, so the line follows the mouth instead of staying behind."""
+    me = shell.data
+    rest = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", rest)
+    moving = {n: o[parents] for n, o in offsets.items() if len(parents) and np.abs(o[parents]).max() > 1e-5}
+    if not moving:
+        return 0
+    shell.shape_key_add(name="Basis", from_mix=False)
+    for name, offset in moving.items():
+        kb = shell.shape_key_add(name=name, from_mix=False)
+        kb.data.foreach_set("co", rest + offset.ravel())
+        kb.value = 0.0
+    return len(moving)
+
+
+def _delete_enclosed_parts(bm, face_tree):
+    """Delete the loose parts of a face outline that lie inside the closed mouth. Returns the vertex count.
+
+    They are invisible at rest but show as dark strips in the open mouth. A part is inside when no ray
+    from any of its vertices gets out of the face.
+    """
+    rays = [Vector((math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)))
+            for e in (-1.2, -0.7, -0.2, 0.2, 0.7, 1.2) for a in (k * math.pi / 6 for k in range(12))]
+
+    def enclosed(co):
+        return all(face_tree.ray_cast(co + d * 0.0008, d, 1.0)[0] is not None for d in rays)
+
+    seen, inside = set(), []
+    for start in bm.verts:
+        if start in seen:
+            continue
+        seen.add(start)
+        part, todo = [], [start]
+        while todo:
+            v = todo.pop()
+            part.append(v)
+            for e in v.link_edges:
+                other = e.other_vert(v)
+                if other not in seen:
+                    seen.add(other)
+                    todo.append(other)
+        if all(enclosed(v.co) for v in part):
+            inside += part
+    if inside:
+        bmesh.ops.delete(bm, geom=inside, context="VERTS")
+    return len(inside)
+
+
 def generate_mhw_outlines(
     meshes=None,
     thickness_cloth_mm=None,
@@ -607,7 +672,8 @@ def generate_mhw_outlines(
                 for kb in me.shape_keys.key_blocks:
                     kb.data[vi].co += delta
 
-        # Remove shape keys from outline shell (static-rest skinned shell)
+        # Shape keys would get in the way below; the face gets its own back at the end
+        shape_offsets = _face_shape_offsets(me) if is_face else {}
         if me.shape_keys:
             bpy.ops.object.select_all(action="DESELECT")
             dup.select_set(True)
@@ -642,6 +708,10 @@ def generate_mhw_outlines(
         loose_v = [bv for bv in bm.verts if not bv.link_faces]
         if loose_v:
             bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
+
+        if is_face:
+            face_excl_stats["enclosed_parts_deleted"] = _delete_enclosed_parts(
+                bm, BVHTree.FromPolygons(src_coords, [p.vertices for p in obj.data.polygons]))
 
         # Flip triangle winding so front faces point inward (backface-culled inverted hull)
         if bm.faces:
@@ -695,6 +765,7 @@ def generate_mhw_outlines(
         dup["Mod3_Mesh_ShadowFlag"] = 17
         if hasattr(dup, "visible_shadow"):
             dup.visible_shadow = False
+        face_shapes = _add_face_shapes(dup, shape_offsets, surviving_parent_indices)
         me.update()
 
         nv = len(me.vertices)
@@ -713,6 +784,7 @@ def generate_mhw_outlines(
             "max_weights_per_vert": max_w,
             "blink_verts_masked": face_excl_stats.get("blink_excluded", 0),
             "face_exclusions": face_excl_stats,
+            "face_shapes": face_shapes,
             "shadow_flag": dup["Mod3_Mesh_ShadowFlag"],
         })
 

@@ -4,6 +4,8 @@ Model packs come in three file layouts, whatever the game:
 
 * **Unity dump** (``m_SavedProperties``): Genshin, Star Rail, Zenless, Punishing, Endfield, Nexus Anima.
 * **Unreal dump** (``Textures`` + ``Parameters``): Wuthering Waves, Neverness to Everness, Silver Palace.
+  Newer exports have no ``Parameters`` block: its content sits next to ``Textures``, and every texture is
+  an ``ObjectName`` / ``ObjectPath`` pair instead of a path.
 * **HJT Studio dump** (``textures`` list + ``renderType``): Honkai Impact 3rd.
 
 The rest of the MHW code only asks: which picture is the colour, which is the normal map, is the
@@ -106,7 +108,8 @@ def index_texture_files(source_dir: str) -> Dict[str, str]:
 def _is_material(d: Any) -> bool:
     return isinstance(d, dict) and (
         "m_SavedProperties" in d
-        or (isinstance(d.get("Textures"), dict) and isinstance(d.get("Parameters"), dict))
+        or (isinstance(d.get("Textures"), dict) and (isinstance(d.get("Parameters"), dict)
+                                                     or isinstance(d.get("Properties"), dict)))
         or (isinstance(d.get("textures"), list) and "shader" in d)
     )
 
@@ -256,8 +259,13 @@ def _read_hjt(data: dict, name: str) -> dict:
 
 
 def _read_unreal(data: dict, name: str) -> dict:
-    par = data.get("Parameters") or {}
-    slots = {k: str(v).split(".")[-1].split("/")[-1].strip("'\"") for k, v in data["Textures"].items() if v}
+    par = data.get("Parameters") or data
+    slots = {}
+    for k, v in data["Textures"].items():
+        if isinstance(v, dict):                             # {"ObjectName": "Texture2D'T_Name'", ...}
+            v = str(v.get("ObjectName") or "").strip("'").split("'")[-1]
+        if v:
+            slots[k] = str(v).split(".")[-1].split("/")[-1].strip("'\"")
     base = ((par.get("Properties") or {}).get("BasePropertyOverrides")) or {}
     # Overrides without a value ("bOverride_TwoSided" alone) mean the default: solid, one-sided
     mode = str(base.get("BlendMode") or "").upper()

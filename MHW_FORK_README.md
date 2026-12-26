@@ -25,7 +25,8 @@ Marks used below: `[measured]` = checked in files or Blender renders, `[untested
 | Clean up | Deletes weapons, pets, shadow and effect layers, the game's own outline meshes, and bones nothing uses. MHW would draw those layers as solid grey or black shapes. |
 | Split | Cuts characters that come as one single mesh into face, hair and body. |
 | Line the cloth | Adds an inside to open coats and skirts, because MHW does not draw the back of a surface. |
-| Outlines | Builds dark outlines with their own thickness for cloth, hair, skin, face and fingers. No outline on veils, lace, eyes, brows or lashes. |
+| Outlines | Builds dark outlines with their own thickness for cloth, hair, skin, face and fingers. No outline on veils, lace, eyes, brows or lashes. The face outline follows the face shapes and has no parts inside the mouth. |
+| Materials | Gives every material a matte shader with its colour picture. The picture's alpha is connected only on see-through or cut-out cloth. |
 | Textures | Writes color, normal and roughness maps as PNG, plus a list of the exact `TexConv` settings to turn them into `.tex`. |
 | Check | Writes a report: `FAIL` = something is wrong, `WARN` = look at it, `TODO` = normal, a later step does it. |
 
@@ -96,7 +97,7 @@ bpy.ops.mhw_gacha.run_zzz_mhw_prep(
 
 `run_zzz_mhw_prep` works for every game. It kept its old name so that existing scripts still run. The same lines work without a window through `blender -b --python your_script.py`.
 
-You can also import a model first and then press **Run MHW Prep (any game)** in the panel. Without the material files the add-on has to guess from names, so check the result more carefully.
+In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel`, `.fbx`, `.zip` or `.7z`). You can also import a model first and then press it. Without the material files the add-on has to guess from names, so check the result more carefully.
 
 **Single steps** (also buttons in the panel):
 
@@ -108,6 +109,7 @@ You can also import a model first and then press **Run MHW Prep (any game)** in 
 | `mhw_gacha.sync_face_outline_weights` | Copies the weights of the model to every outline and lining |
 | `mhw_gacha.convert_textures` | Converts the textures |
 | `mhw_gacha.audit_readiness` | Runs the check report |
+| `mhw_gacha.make_face_shapes` | Wuthering Waves only: turns the character's own face shapes into the 17 shapes the MHW face plugin looks for, on the face and its outline |
 | `mhw_gacha.add_bone_templates` | Adds the bone template for Wuthering Waves to Modding Toolkit and picks it when the active skeleton uses those names (made from Chisa, Lynae and Anna) |
 
 **After any weight change** (hunter skeleton, face bones, cloth chains) run **Sync Outline + Lining Weights**. Otherwise the outlines and linings slide through the cloth. If you will rig the face later, you can also turn on **Defer Face Outline** and build that outline at the end.
@@ -148,6 +150,7 @@ Pure Blender (`bpy` + `bmesh` + `numpy`) — **zero external `pip` / `PIL` depen
 - **`mhw_names.py`** — One set of name rules for all steps. Names are split into words, so "ear" no longer matches "gear". Real MHW finger bones are `MhBone_031-039, 041-046, 048-056, 058-063` `[measured on f_body052]` (`064-069` are hip bones).
 - **`mhw_cloth_liner.py`** — Measures which cloth faces can be seen from behind (looking through veils and lace holes), whether the game draws them double-sided or not (an unlined one-sided skirt would show its ink outline from inside) and builds an inside for those, plus the rest of the same cloth chain when at least 10% of it shows. Faces with a solid layer already close behind (6 mm) are skipped. Hair is lined only when the game draws it double-sided. Inset `0.5 mm` along seam-welded normals, joined to the cloth at open edges, `100%` skin weights. Colour comes from the cloth's own texture through a 64 px palette (`MHW_Cloth_InnerLining_BML.png`); see-through cloth and hair keep their own picture.
 - **`mhw_outlines.py`** — Exact metric smooth position-welded normal extrusion (`0.05 mm` quantization grid, `-0.25` dot guard, averaged boundary thicknesses — no Geometry Nodes `/20` scaling; method: [outlines-cel-shading.md](https://github.com/kong1912/mhw-model-modding-skills/blob/main/skills/mhw-textures-paint/reference/outlines-cel-shading.md)): Cloth & Hair `1.85 mm`, Skin `1.50 mm`, Face/Jawline `1.30 mm`, Fingers (`Finger`/`thumb_`/`index_`/`middle_`/`ring_`/`pinky_` weight `> 0.25`) `1.00 mm`. No ink on see-through faces, eyes, brows or lashes. Applies `create_face_outline_mask` + blink-morph (`> 0.15 mm`) + eye-socket/nose/mouth exclusions, flips winding (`use_backface_culling = True`), sets `Mod3_Mesh_ShadowFlag = 17` + `visible_shadow = False`, stores `mhw_parent_vert_idx` for exact weight syncing (used only while the source mesh is unchanged, otherwise nearest surface), and preserves `100%` skin weights (`<= 8` weights/vert).
+- **`mhw_face_shapes.py`** — `mhw_gacha.make_face_shapes`: mixes the 17 plugin shapes from the Wuthering Waves ones. Boosts are measured per character, so a mouth that already opens wide is not stretched further.
 - **`mhw_textures.py`** — Converts only materials that are still used:
   - Colour picture → `*_BML.png`. Opaque materials get alpha `255`; alpha-clipped ones (lace) are cut at the game's own cutoff (`*_Cut_BML`); blended ones keep their alpha (`*_Soft_BML`, `*_Eye_BML`). Black tights are brightened only on the leg pieces themselves (material with a socks matcap, weighted to the legs, near-black), with one straight curve. Optional MMD atlas override as before.
   - Normal map → `*_NM.png`, green-up like vanilla MHW `[measured: 41 of 42 vanilla maps]`. Unity games are green-up already and stay as they are; the Unreal games (Wuthering Waves, Neverness to Everness, Silver Palace) are green-down and get flipped `[measured]`. Punishing: Gray Raven keeps X in the alpha channel; that is recognised and unpacked. Blue is zeroed (`BC5_UNORM` stores only R and G).

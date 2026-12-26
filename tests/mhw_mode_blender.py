@@ -295,6 +295,43 @@ assert not rep["outlines"]["created_outlines"] and "MHW_Outline_Veil" not in D
 assert [m.name for m in D["Veil_InnerLining"].data.materials] == ["Avatar_Lady_Sword_Mira_Mat_Dress"]
 assert (work / "out2" / "Mira_Dress_Soft_BML.png").exists()
 
+# Materials come out matte; the picture's alpha is connected only where the game looks through it
+bsdf = bpy.data.materials["Avatar_Lady_Sword_Mira_Mat_Dress"].node_tree.nodes["Principled BSDF"].inputs
+assert bsdf["Roughness"].default_value == 1.0 and bsdf["Base Color"].links and bsdf["Alpha"].links
+assert mhw_parts.set_up_base_materials([tube("Solid", "MI_R2T1LinMd10011Up", "Flap_01", 0.1, 0, 1, 0, 1)], wuwa) == {
+    "MI_R2T1LinMd10011Up": "matte"}
+assert not bpy.data.materials["MI_R2T1LinMd10011Up"].node_tree.nodes["Principled BSDF"].inputs["Alpha"].links
+
+# Newer FModel files keep textures and settings at the top level
+new = work / "NEW_LAYOUT"
+new.mkdir()
+(new / "MI_R2T1NewMd10011Up.json").write_text(json.dumps({
+    "BlendMode": 1, "Scalars": {}, "Colors": {}, "Switches": {}, "Properties": {},
+    "Textures": {"MainTex": {"ObjectName": "Texture2D'T_R2T1NewMd10011Up_D'", "ObjectPath": "x.0"}, "Mask": None}}))
+write_png("T_R2T1NewMd10011Up_D.png", np.full((8, 8, 4), 128, np.uint8))
+os.replace(work / "Textures" / "T_R2T1NewMd10011Up_D.png", new / "T_R2T1NewMd10011Up_D.png")
+info = mhw_materials.load_material_metadata(str(new))["mi_r2t1newmd10011up"]
+assert info["game"] == "WUTHERING_WAVES" and info["surface"] == "cut" and info["textures"]["main_d"]
+
+# Face shapes: 17 plugin names, winks on one side only, own names in left and right halves accepted
+from setup_wizard.mhw_integration import mhw_face_shapes  # noqa: E402
+
+face = tube("Face", "MI_R2T1LinMd10011Face", "Flap_01", 0.08, 1.4, 1.6, 0, 1)
+face.shape_key_add(name="Basis")
+own = {o for o, _, _ in mhw_face_shapes.WUWA_RECIPE.values()} - {"E_Close"} | {"E_Close_L", "E_Close_R"}
+for name in sorted(own):
+    kb = face.shape_key_add(name=name, from_mix=False)
+    for d in kb.data:
+        if not name.startswith("E_Close") or (d.co.x > 0) == name.endswith("_L"):
+            d.co.z -= 0.012 if name == "Aa" else 0.001
+assert bpy.ops.mhw_gacha.make_face_shapes() == {"FINISHED"}
+kbs = face.data.shape_keys.key_blocks
+assert [k.name for k in kbs][1:] == list(mhw_face_shapes.WUWA_RECIPE)
+drop = lambda name, sign: max(a.co.z - b.co.z for a, b in zip(kbs[0].data, kbs[name].data) if a.co.x * sign > 0.02)
+assert abs(drop("ウィンク２", 1) - 0.001) < 1e-6 and drop("ウィンク２", -1) < 1e-6
+assert abs(drop("あ", 1) - 0.012) < 1e-6, "a shape that is already big is not boosted"
+assert abs(drop("う", 1) - 0.0015) < 1e-6, "a small one is"
+
 # A pack saved in an idle animation comes back to the pose it was skinned in
 arm.pose.bones["Flap_01"].location = (0, 0, 1)
 assert mhw_intake._clear_pose(bpy.context, arm) == 1 and arm.pose.bones["Flap_01"].location.length == 0

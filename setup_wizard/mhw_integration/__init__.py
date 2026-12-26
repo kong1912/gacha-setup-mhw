@@ -16,21 +16,25 @@ def register():
     from setup_wizard.mhw_integration.mhw_props import register_mhw_props
     from setup_wizard.mhw_integration.mhw_pipeline import register_mhw_operators
     from setup_wizard.mhw_integration.mhw_bone_templates import register_bone_templates
+    from setup_wizard.mhw_integration.mhw_face_shapes import register_face_shapes
     from setup_wizard.mhw_integration.mhw_ui import register_mhw_ui
 
     register_mhw_props()
     register_mhw_operators()
     register_bone_templates()
+    register_face_shapes()
     register_mhw_ui()
 
 
 def unregister():
     from setup_wizard.mhw_integration.mhw_ui import unregister_mhw_ui
+    from setup_wizard.mhw_integration.mhw_face_shapes import unregister_face_shapes
     from setup_wizard.mhw_integration.mhw_bone_templates import unregister_bone_templates
     from setup_wizard.mhw_integration.mhw_pipeline import unregister_mhw_operators
     from setup_wizard.mhw_integration.mhw_props import unregister_mhw_props
 
     unregister_mhw_ui()
+    unregister_face_shapes()
     unregister_bone_templates()
     unregister_mhw_operators()
     unregister_mhw_props()
