@@ -295,8 +295,219 @@ assert not rep["outlines"]["created_outlines"] and "MHW_Outline_Veil" not in D
 assert [m.name for m in D["Veil_InnerLining"].data.materials] == ["Avatar_Lady_Sword_Mira_Mat_Dress"]
 assert (work / "out2" / "Mira_Dress_Soft_BML.png").exists()
 
+# Materials come out matte; the picture's alpha is connected only where the game looks through it
+bsdf = bpy.data.materials["Avatar_Lady_Sword_Mira_Mat_Dress"].node_tree.nodes["Principled BSDF"].inputs
+assert bsdf["Roughness"].default_value == 1.0 and bsdf["Base Color"].links and bsdf["Alpha"].links
+assert mhw_parts.set_up_base_materials([tube("Solid", "MI_R2T1LinMd10011Up", "Flap_01", 0.1, 0, 1, 0, 1)], wuwa) == {
+    "MI_R2T1LinMd10011Up": "matte"}
+assert not bpy.data.materials["MI_R2T1LinMd10011Up"].node_tree.nodes["Principled BSDF"].inputs["Alpha"].links
+
+# Newer FModel files keep textures and settings at the top level
+new = work / "NEW_LAYOUT"
+new.mkdir()
+(new / "MI_R2T1NewMd10011Up.json").write_text(json.dumps({
+    "BlendMode": 1, "Scalars": {}, "Colors": {}, "Switches": {}, "Properties": {},
+    "Textures": {"MainTex": {"ObjectName": "Texture2D'T_R2T1NewMd10011Up_D'", "ObjectPath": "x.0"}, "Mask": None}}))
+write_png("T_R2T1NewMd10011Up_D.png", np.full((8, 8, 4), 128, np.uint8))
+os.replace(work / "Textures" / "T_R2T1NewMd10011Up_D.png", new / "T_R2T1NewMd10011Up_D.png")
+info = mhw_materials.load_material_metadata(str(new))["mi_r2t1newmd10011up"]
+assert info["game"] == "WUTHERING_WAVES" and info["surface"] == "cut" and info["textures"]["main_d"]
+
+# Face shapes: 17 plugin names, winks on one side only, own names in left and right halves accepted
+from setup_wizard.mhw_integration import mhw_face_shapes  # noqa: E402
+
+face = tube("Face", "MI_R2T1LinMd10011Face", "Flap_01", 0.08, 1.4, 1.6, 0, 1)
+face.shape_key_add(name="Basis")
+own = {o for o, _, _ in mhw_face_shapes.WUWA_RECIPE.values()} - {"E_Close"} | {"E_Close_L", "E_Close_R"}
+for name in sorted(own):
+    kb = face.shape_key_add(name=name, from_mix=False)
+    for d in kb.data:
+        if not name.startswith("E_Close") or (d.co.x > 0) == name.endswith("_L"):
+            d.co.z -= 0.012 if name == "Aa" else 0.001
+assert bpy.ops.mhw_gacha.make_face_shapes() == {"FINISHED"}
+kbs = face.data.shape_keys.key_blocks
+assert [k.name for k in kbs][1:] == list(mhw_face_shapes.WUWA_RECIPE)
+drop = lambda name, sign: max(a.co.z - b.co.z for a, b in zip(kbs[0].data, kbs[name].data) if a.co.x * sign > 0.02)
+assert abs(drop("ウィンク２", 1) - 0.001) < 1e-6 and drop("ウィンク２", -1) < 1e-6
+assert abs(drop("あ", 1) - 0.012) < 1e-6, "a shape that is already big is not boosted"
+assert abs(drop("う", 1) - 0.0015) < 1e-6, "a small one is"
+
+# Eyes: only the round irises follow the eye bones, moved just far enough to stay in front of the whites
+from setup_wizard.mhw_integration import mhw_eyes  # noqa: E402
+
+helm = bpy.data.objects.new("helm", bpy.data.armatures.new("helm"))
+bpy.context.scene.collection.objects.link(helm)
+bpy.context.view_layer.objects.active = helm
+bpy.ops.object.mode_set(mode="EDIT")
+for bone, x, y, z in (("MhBone_004", 0, 0, 1.4), ("MhBone_315", 0.03, 0.0, 1.5), ("MhBone_328", -0.03, 0.0, 1.5)):
+    eb = helm.data.edit_bones.new(bone)
+    eb.head, eb.tail = (x, y, z), (x, y, z + 0.02)
+bpy.ops.object.mode_set(mode="OBJECT")
+verts, faces = [], []
+for x in (0.03, -0.03):
+    for half_w, half_h, y, n in ((0.018, 0.012, -0.079, 24), (0.009, 0.009, -0.080, 16)):
+        faces.append(list(range(len(verts), len(verts) + n)))
+        verts += [(x + half_w * np.cos(a), y, 1.5 + half_h * np.sin(a)) for a in np.linspace(0, 2 * np.pi, n, False)]
+me = bpy.data.meshes.new("eye")
+me.from_pydata(verts, [], faces)
+me.materials.append(bpy.data.materials.new("MI_LinEye"))
+eye = bpy.data.objects.new("eye", me)
+bpy.context.scene.collection.objects.link(eye)
+eye.shape_key_add(name="Basis")
+try:
+    bpy.ops.mhw_gacha.set_up_eyes()
+    raise AssertionError("eyes without eye bones must be refused")
+except RuntimeError as error:
+    assert "Add Facial Bones" in str(error)
+eye.parent = helm
+assert bpy.ops.mhw_gacha.set_up_eyes() == {"FINISHED"}
+iris = D["eye.001"]  # no other addition: the mod3 export reads the material from the name
+assert len(eye.data.vertices) == 48 and len(iris.data.vertices) == 32
+assert [g.name for g in eye.vertex_groups] == ["MhBone_004"]
+for v in iris.data.vertices:
+    weights = {iris.vertex_groups[g.group].name: round(g.weight, 3) for g in v.groups}
+    assert weights == {"MhBone_004": 0.8, "MhBone_315" if v.co.x > 0 else "MhBone_328": 0.2}
+    assert abs(v.co.y + 0.080) < 1e-6  # the irises stay where they were, or they are drawn over the eyelids
+for v in eye.data.vertices:  # the whites make room instead
+    assert eye.data.shape_keys.key_blocks[0].data[v.index].co == v.co
+assert -0.079 < eye.data.vertices[0].co.y < -0.074
+
 # A pack saved in an idle animation comes back to the pose it was skinned in
 arm.pose.bones["Flap_01"].location = (0, 0, 1)
 assert mhw_intake._clear_pose(bpy.context, arm) == 1 and arm.pose.bones["Flap_01"].location.length == 0
 assert is_finger_bone("Bip001LFinger01") and not is_junk_mesh("Lady_Bow") and is_junk_mesh("Face_Mask")
+
+# Bone templates: a skeleton gets one only when its names are spelled exactly the same
+from setup_wizard.mhw_integration import mhw_bone_templates  # noqa: E402
+
+for template in mhw_bone_templates.template_files():
+    mappings = json.loads((Path(mhw_bone_templates.TEMPLATE_DIR) / template).read_text(encoding="utf-8"))["mappings"]
+    mains = [entry["main"][0] for entry in mappings.values()]
+    for names, expected in ((mains, template), ([n[:-1] + "_" + n[-1] for n in mains], None)):
+        data = bpy.data.armatures.new("Template")
+        skeleton = bpy.data.objects.new("Template", data)
+        bpy.context.scene.collection.objects.link(skeleton)
+        bpy.context.view_layer.objects.active = skeleton
+        bpy.ops.object.mode_set(mode="EDIT")
+        for n in names:
+            data.edit_bones.new(n).tail = (0, 0, 1)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        assert mhw_bone_templates.matching_template(skeleton) == expected
+
+# A train below the feet is not the floor: the soles go to 0, and a character without one stays in place
+for train, hangs in ((-0.8, 0.75), (-0.06, 0.0)):
+    skeleton = bpy.data.objects.new("Train", bpy.data.armatures.new("Train"))
+    dress = bpy.data.objects.new("Train_Mesh", bpy.data.meshes.new("Train_Mesh"))
+    dress.data.from_pydata([(0, 0, -0.05), (0, 0, train), (0, 0, 1)], [], [])
+    for obj in (skeleton, dress):
+        bpy.context.scene.collection.objects.link(obj)
+    dress.parent = skeleton
+    dress.modifiers.new("Armature", "ARMATURE").object = skeleton
+    dress.vertex_groups.new(name=mappings["foot_L"]["main"][0]).add([0], 1.0, "REPLACE")
+    bpy.context.view_layer.update()
+    assert abs(mhw_bone_templates.stand_on_floor(bpy.context, skeleton, mappings) - hangs) < 1e-5
+    assert abs(skeleton.location.z - (0.05 if hangs else 0.0)) < 1e-5
+
+# Physics: what a chain is follows from its body bone and where it hangs
+from collections import Counter  # noqa: E402
+
+from setup_wizard.mhw_integration import mhw_physics  # noqa: E402
+
+try:
+    bpy.ops.mhw_gacha.set_physics()
+    raise AssertionError("a scene without chains must be refused")
+except RuntimeError as error:
+    assert "No physics chains" in str(error)
+data = bpy.data.armatures.new("Hunter")
+hunter = bpy.data.objects.new("Hunter", data)
+bpy.context.scene.collection.objects.link(hunter)
+bpy.context.view_layer.objects.active = hunter
+bpy.ops.object.mode_set(mode="EDIT")
+for name, z in (("MhBone_002", 0.2), ("MhBone_004", 0.5)):
+    bone = data.edit_bones.new(name)
+    bone.head, bone.tail = (0, 0, z), (0, 0, z + 0.1)
+bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def chain(anchor, material, *points):
+    return mhw_physics.Chain(None, hunter, ["b"] * len(points), [], anchor, np.array(points, float),
+                             Counter({material: 1.0}))
+
+
+chains = {
+    "BANGS": chain(4, "MI_XBangs", (0, -11, 59), (0, -11, 52)),
+    "SIDE_HAIR": chain(4, "MI_XHair", (8, 0, 55), (9, -4, 20)),
+    "BACK_HAIR": chain(4, "MI_XHair", (0, 7, 55), (0, 12, 0)),
+    "RIBBON": chain(4, "MI_XCloth", (0, 7, 55), (0, 12, 40)),
+    "SLEEVE": chain(43, "MI_XCloth", (70, 5, 34), (72, 5, 30)),
+    "STRAP": chain(16, "MI_XCloth", (10, 0, -97), (10, 0, -100)),
+    "COAT": chain(2, "MI_XCloth", (12, -5, 21.6), (21, -4, -19)),
+    "SKIRT": chain(2, "MI_XCloth", (0.5, -12, 12), (0.5, -14, -12)),
+    "TIE": chain(2, "MI_XCloth", (0, -14, 31), (0, -15, 15)),
+    "CHEST": chain(2, "MI_XBody", (5, -3, 27), (7, -18, 26)),
+}
+for kind, c in chains.items():
+    assert mhw_physics.guess_kind(c, list(chains.values())) == kind, kind
+assert mhw_physics.angle_limits(chains["SIDE_HAIR"], "SIDE_HAIR") == [2.0, 8.0]
+# 10.07 cm from the ball centre to the nearest joint, less the joint radius and the clearance
+assert abs(mhw_physics.head_ball_radius(hunter, [chains["BANGS"]]) - (math.hypot(9.5, 3.35) - 0.7)) < 0.01
+# Check My Mod: a clean piece passes, each mistake is named
+from setup_wizard.mhw_integration import mhw_check  # noqa: E402
+
+assert [line[0] for line in mhw_check.check_scene(bpy.context.scene)] == ["FIX"]  # no armor pieces yet
+piece = bpy.data.collections.new("f_body.mod3")
+piece["~TYPE"] = "MHW_MOD3_COLLECTION"
+bpy.context.scene.collection.children.link(piece)
+me = bpy.data.meshes.new("part")
+me.from_pydata([(0, 0, 0.5), (0.1, 0, 0.5), (0, 0, 0.6)], [], [(0, 1, 2)])
+matte = bpy.data.materials.new("Lin_Face")
+matte.use_nodes = True
+rough = matte.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+rough.default_value = 1.0
+me.materials.append(matte)
+part = bpy.data.objects.new("part", me)
+piece.objects.link(part)
+part.vertex_groups.new(name="MhBone_004").add([0, 1, 2], 1.0, "REPLACE")
+part.modifiers.new("Armature", "ARMATURE").object = hunter
+part.shape_key_add(name="Basis")
+smile = part.shape_key_add(name="smile")
+smile.value = 0.0
+
+
+def to_fix():
+    return " | ".join(what for level, what, _ in mhw_check.check_scene(bpy.context.scene) if level == "FIX")
+
+
+assert to_fix() == ""
+rough.default_value, smile.value = 0.5, 1.0
+part.vertex_groups[0].remove([0])
+assert all(text in to_fix() for text in ("Shiny", "left switched on", "part (1 points)")), to_fix()
+part.name = "Group_0_Sub_0__Old_Face"
+assert "takes the material from the part's name" in to_fix(), to_fix()
+part.name = "Group_0_Sub_0__Lin_Face.001"
+assert "takes the material" not in to_fix(), to_fix()
+
+# Physics on the hunter's own bones, and collisions in one piece only
+messages = []
+flop = mhw_physics.Chain(bpy.data.objects.new("flop", None), hunter, ["MhBone_006", "MhBone_300"], [], 5, np.zeros((2, 3)), Counter())
+find_chains, mhw_check.find_chains = mhw_check.find_chains, lambda scene: [flop]
+mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
+mhw_check.find_chains = find_chains
+assert any("limbs will flop: MhBone_006" in what and "300" not in what for _, what, _ in messages), messages
+for name, kinds in (("f_arm.ctc", ("MHW_CTC_CHAIN", "MHW_CCL_CAPSULE")), ("f_body.ctc", ("MHW_CTC_CHAIN",))):
+    ctc = bpy.data.collections.new(name)
+    ctc["~TYPE"] = "MHW_CTC_COLLECTION"
+    for kind in kinds:
+        thing = bpy.data.objects.new(kind, None)
+        thing["~TYPE"] = kind
+        ctc.objects.link(thing)
+messages.clear()
+mhw_check._check_collision_files(lambda *line: messages.append(line))
+assert [(what, "f_arm.ctc" in how) for _, what, how in messages] == [("No body collisions in f_body.ctc", True)], messages
+# The toolkit's default names differ only by Blender's copy number
+messages.clear()
+bpy.data.collections["f_arm.ctc"].name, bpy.data.collections["f_body.ctc"].name = "f_mesh.ctc", "f_mesh.ctc.001"
+mhw_check._check_collision_files(lambda *line: messages.append(line))
+assert [what for _, what, _ in messages] == ["No body collisions in f_mesh.ctc.001"], messages
+assert bpy.ops.mhw_gacha.check_my_mod() == {"FINISHED"}
 print("PASS mhw_mode")

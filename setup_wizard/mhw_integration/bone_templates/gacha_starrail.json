@@ -1,0 +1,512 @@
+{
+  "preset_info": {
+    "name": "Honkai: Star Rail and Nexus Anima",
+    "type": "X_PRESET",
+    "version": "1.0",
+    "description": "Honkai: Star Rail and Honkai: Nexus Anima character bones (Root_M, Hip_L...). Made for gacha-setup-mhw from Sparxie and Parayaya.",
+    "category": "Gacha games"
+  },
+  "exclude": [
+    "Main",
+    "Art_*",
+    "Adv_*",
+    "*_Point_L",
+    "*_Point_R",
+    "weapon_JNT",
+    "Weapon*_JNT",
+    "*_BattleStart_Away"
+  ],
+  "mappings": {
+    "pelvis": {
+      "main": [
+        "Root_M"
+      ],
+      "aux": []
+    },
+    "spine_01": {
+      "main": [
+        "Spine1_M"
+      ],
+      "aux": []
+    },
+    "spine_02": {
+      "main": [
+        "Spine2_M"
+      ],
+      "aux": []
+    },
+    "spine_03": {
+      "main": [
+        "Chest_M"
+      ],
+      "aux": [
+        "Breath_M"
+      ]
+    },
+    "neck": {
+      "main": [
+        "Neck_M"
+      ],
+      "aux": []
+    },
+    "head": {
+      "main": [
+        "Head_M"
+      ],
+      "aux": [
+        "joint_skin_GRP",
+        "joint_face",
+        "UpTeeth",
+        "tongue_01",
+        "tongue_02",
+        "tongue_03",
+        "tongue_04",
+        "socketUpper_R",
+        "socketUpper_L",
+        "orbit_R",
+        "orbit_L",
+        "nosetip_M",
+        "nosemid_M",
+        "mouthUpper_03_R",
+        "mouthUpper_03_L",
+        "mouthUpper_02_R",
+        "mouthUpper_02_L",
+        "mouthUpper_01_R",
+        "mouthUpper_01_L",
+        "mouthLower_M",
+        "lipUpper_M",
+        "lipUpper_01_R",
+        "lipUpper_01_L",
+        "lipUpper_00_R",
+        "lipUpper_00_L",
+        "lipLower_M",
+        "lipLower_01_R",
+        "lipLower_01_L",
+        "lipLower_00_R",
+        "lipLower_00_L",
+        "lipConner_R",
+        "lipConner_L",
+        "JawupeerEnd_M",
+        "JawdnEnd_M",
+        "eyebrow_Out_R",
+        "eyebrow_Out_L",
+        "eyebrow_Mid_R",
+        "eyebrow_Mid_L",
+        "eyebrow_Inn_R",
+        "eyebrow_Inn_L",
+        "eye_All_R",
+        "eyeup_out_R",
+        "eyeup_M_R",
+        "eyeup_inn_R",
+        "eyedn_out_R",
+        "eyedn_M_R",
+        "eyedn_inn_R",
+        "eyeconner_out_R",
+        "eyeconner_inn_R",
+        "eye_R",
+        "eyeEnd_R",
+        "eyeEnd_01_R",
+        "eye_All_L",
+        "eyeup_out_L",
+        "eyeup_M_L",
+        "eyeup_inn_L",
+        "eyedn_out_L",
+        "eyedn_M_L",
+        "eyedn_inn_L",
+        "eyeconner_out_L",
+        "eyeconner_inn_L",
+        "eye_L",
+        "eyeEnd_L",
+        "eyeEnd_01_L",
+        "DownTeeth",
+        "chhek_R",
+        "chhek_L",
+        "brow_Out_R",
+        "brow_Out_L",
+        "brow_Mid_R",
+        "brow_Mid_L",
+        "brow_M",
+        "brow_Inn_R",
+        "brow_Inn_L",
+        "Emo_Root",
+        "Brow_0_L",
+        "Brow_0_R",
+        "Brow_1_L",
+        "Brow_1_R",
+        "Brow_2_L",
+        "Brow_2_R",
+        "Cheek_L",
+        "Cheek_R",
+        "Eye_Base_L",
+        "Eyeball_L",
+        "Eyeball_Iris_L",
+        "Eyeball_Catchlight_1_L",
+        "Eyelash_Inner_L",
+        "Eyelid_D_0_L",
+        "Eyelid_D_1_L",
+        "Eyelid_D_2_L",
+        "Eyelid_Inner_L",
+        "Eyelid_Outer_L",
+        "Eyelid_U_0_L",
+        "Eyelid_U_1_L",
+        "Eyelid_U_2_L",
+        "Eye_Base_R",
+        "Eyeball_R",
+        "Eyeball_Iris_R",
+        "Eyeball_Catchlight_1_R",
+        "Eyelash_Inner_R",
+        "Eyelid_D_0_R",
+        "Eyelid_D_1_R",
+        "Eyelid_D_2_R",
+        "Eyelid_Inner_R",
+        "Eyelid_Outer_R",
+        "Eyelid_U_0_R",
+        "Eyelid_U_1_R",
+        "Eyelid_U_2_R",
+        "EyeBrow_0_L",
+        "EyeBrow_0_R",
+        "EyeBrow_1_L",
+        "EyeBrow_1_R",
+        "EyeBrow_2_L",
+        "EyeBrow_2_R",
+        "EyeBrow_3_L",
+        "EyeBrow_3_R",
+        "EyeTape_0_L",
+        "EyeTape_0_R",
+        "EyeTape_1_L",
+        "EyeTape_1_R",
+        "EyeTape_2_L",
+        "EyeTape_2_R",
+        "Jaw",
+        "Teeth_D",
+        "Tongue_0",
+        "Tongue_1",
+        "Tongue_2",
+        "Tongue_3",
+        "Lip_D_0_L",
+        "Lip_D_0_R",
+        "Lip_D_1_L",
+        "Lip_D_1_R",
+        "Lip_D_M",
+        "Lip_U_0_L",
+        "Lip_U_0_R",
+        "Lip_U_1_L",
+        "Lip_U_1_R",
+        "Lip_U_M",
+        "Nose_Base",
+        "Nose_Tip",
+        "Teeth_U",
+        "Ear_L",
+        "Ear_R"
+      ]
+    },
+    "clavicle_L": {
+      "main": [
+        "Scapula_L"
+      ],
+      "aux": []
+    },
+    "upperarm_L": {
+      "main": [
+        "Shoulder_L"
+      ],
+      "aux": [
+        "ShoulderPart1_L",
+        "Shoulder_L_Out_Crt"
+      ]
+    },
+    "forearm_L": {
+      "main": [
+        "Elbow_L"
+      ],
+      "aux": [
+        "ElbowPart1_L",
+        "Elbow_L_Dn_Crt",
+        "Elbow_L_Up_Crt",
+        "Wrist_L_Attachment"
+      ]
+    },
+    "hand_L": {
+      "main": [
+        "Wrist_L"
+      ],
+      "aux": []
+    },
+    "thigh_L": {
+      "main": [
+        "Hip_L"
+      ],
+      "aux": [
+        "HipPart1_L",
+        "Hip_L_Dn_Crt",
+        "Hip_L_Up_Crt"
+      ]
+    },
+    "shin_L": {
+      "main": [
+        "Knee_L"
+      ],
+      "aux": [
+        "KneePart1_L",
+        "Knee_L_Dn_Crt",
+        "Knee_L_Up_Crt"
+      ]
+    },
+    "foot_L": {
+      "main": [
+        "Ankle_L"
+      ],
+      "aux": []
+    },
+    "toe_L": {
+      "main": [
+        "Toes_L"
+      ],
+      "aux": []
+    },
+    "thumb_01_L": {
+      "main": [
+        "ThumbFinger1_L"
+      ],
+      "aux": []
+    },
+    "thumb_02_L": {
+      "main": [
+        "ThumbFinger2_L"
+      ],
+      "aux": []
+    },
+    "thumb_03_L": {
+      "main": [
+        "ThumbFinger3_L"
+      ],
+      "aux": []
+    },
+    "index_01_L": {
+      "main": [
+        "IndexFinger1_L"
+      ],
+      "aux": []
+    },
+    "index_02_L": {
+      "main": [
+        "IndexFinger2_L"
+      ],
+      "aux": []
+    },
+    "index_03_L": {
+      "main": [
+        "IndexFinger3_L"
+      ],
+      "aux": []
+    },
+    "middle_01_L": {
+      "main": [
+        "MiddleFinger1_L"
+      ],
+      "aux": []
+    },
+    "middle_02_L": {
+      "main": [
+        "MiddleFinger2_L"
+      ],
+      "aux": []
+    },
+    "middle_03_L": {
+      "main": [
+        "MiddleFinger3_L"
+      ],
+      "aux": []
+    },
+    "ring_01_L": {
+      "main": [
+        "RingFinger1_L"
+      ],
+      "aux": []
+    },
+    "ring_02_L": {
+      "main": [
+        "RingFinger2_L"
+      ],
+      "aux": []
+    },
+    "ring_03_L": {
+      "main": [
+        "RingFinger3_L"
+      ],
+      "aux": []
+    },
+    "pinky_01_L": {
+      "main": [
+        "PinkyFinger1_L"
+      ],
+      "aux": []
+    },
+    "pinky_02_L": {
+      "main": [
+        "PinkyFinger2_L"
+      ],
+      "aux": []
+    },
+    "pinky_03_L": {
+      "main": [
+        "PinkyFinger3_L"
+      ],
+      "aux": []
+    },
+    "clavicle_R": {
+      "main": [
+        "Scapula_R"
+      ],
+      "aux": []
+    },
+    "upperarm_R": {
+      "main": [
+        "Shoulder_R"
+      ],
+      "aux": [
+        "ShoulderPart1_R",
+        "Shoulder_R_Out_Crt"
+      ]
+    },
+    "forearm_R": {
+      "main": [
+        "Elbow_R"
+      ],
+      "aux": [
+        "ElbowPart1_R",
+        "Elbow_R_Dn_Crt",
+        "Elbow_R_Up_Crt",
+        "Wrist_R_Attachment"
+      ]
+    },
+    "hand_R": {
+      "main": [
+        "Wrist_R"
+      ],
+      "aux": []
+    },
+    "thigh_R": {
+      "main": [
+        "Hip_R"
+      ],
+      "aux": [
+        "HipPart1_R",
+        "Hip_R_Dn_Crt",
+        "Hip_R_Up_Crt"
+      ]
+    },
+    "shin_R": {
+      "main": [
+        "Knee_R"
+      ],
+      "aux": [
+        "KneePart1_R",
+        "Knee_R_Dn_Crt",
+        "Knee_R_Up_Crt"
+      ]
+    },
+    "foot_R": {
+      "main": [
+        "Ankle_R"
+      ],
+      "aux": []
+    },
+    "toe_R": {
+      "main": [
+        "Toes_R"
+      ],
+      "aux": []
+    },
+    "thumb_01_R": {
+      "main": [
+        "ThumbFinger1_R"
+      ],
+      "aux": []
+    },
+    "thumb_02_R": {
+      "main": [
+        "ThumbFinger2_R"
+      ],
+      "aux": []
+    },
+    "thumb_03_R": {
+      "main": [
+        "ThumbFinger3_R"
+      ],
+      "aux": []
+    },
+    "index_01_R": {
+      "main": [
+        "IndexFinger1_R"
+      ],
+      "aux": []
+    },
+    "index_02_R": {
+      "main": [
+        "IndexFinger2_R"
+      ],
+      "aux": []
+    },
+    "index_03_R": {
+      "main": [
+        "IndexFinger3_R"
+      ],
+      "aux": []
+    },
+    "middle_01_R": {
+      "main": [
+        "MiddleFinger1_R"
+      ],
+      "aux": []
+    },
+    "middle_02_R": {
+      "main": [
+        "MiddleFinger2_R"
+      ],
+      "aux": []
+    },
+    "middle_03_R": {
+      "main": [
+        "MiddleFinger3_R"
+      ],
+      "aux": []
+    },
+    "ring_01_R": {
+      "main": [
+        "RingFinger1_R"
+      ],
+      "aux": []
+    },
+    "ring_02_R": {
+      "main": [
+        "RingFinger2_R"
+      ],
+      "aux": []
+    },
+    "ring_03_R": {
+      "main": [
+        "RingFinger3_R"
+      ],
+      "aux": []
+    },
+    "pinky_01_R": {
+      "main": [
+        "PinkyFinger1_R"
+      ],
+      "aux": []
+    },
+    "pinky_02_R": {
+      "main": [
+        "PinkyFinger2_R"
+      ],
+      "aux": []
+    },
+    "pinky_03_R": {
+      "main": [
+        "PinkyFinger3_R"
+      ],
+      "aux": []
+    }
+  }
+}

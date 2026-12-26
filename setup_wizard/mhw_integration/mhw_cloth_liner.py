@@ -359,8 +359,8 @@ def self_line_double_sided_cloth(source_dir="", meshes=None, inset_mm=0.5, darke
             me.polygons.foreach_set("material_index", slot_of)
             if SEE_THROUGH_ATTR in me.attributes:
                 me.attributes.remove(me.attributes[SEE_THROUGH_ATTR])
-            for uv in list(me.uv_layers)[1:]:
-                me.uv_layers.remove(uv)
+            for uv_name in [uv.name for uv in me.uv_layers][1:]:
+                me.uv_layers.remove(me.uv_layers[uv_name])
             layer = me.uv_layers[0] if me.uv_layers else me.uv_layers.new()
             layer.name = "UV0"
             for p in me.polygons:

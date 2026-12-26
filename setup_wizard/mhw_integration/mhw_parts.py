@@ -246,3 +246,37 @@ def bind_rigid_meshes(armature, meshes):
         bound.append(obj.name)
     return bound
 
+
+
+def set_up_base_materials(meshes, metadata):
+    """Give every material one plain, matte Principled shader with its colour picture.
+
+    Modding Toolkit reads the MHW textures from these sockets. Roughness 1.0 because Blender's own 0.5
+    looks like plastic in game. The picture's alpha is connected only where the game itself uses it to
+    look through or cut holes; elsewhere it is a mask and would make solid cloth disappear.
+    Returns ``{material: "matte" | "matte, see-through"}``.
+    """
+    done = {}
+    for mat in {slot.material for obj in meshes for slot in obj.material_slots if slot.material}:
+        info = material_facts(mat, metadata)
+        path = info["textures"]["main_d"] if info else None
+        if not path:
+            continue
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        out.location, tex.location = (300, 0), (-350, 0)
+        tex.image = bpy.data.images.load(path, check_existing=True)
+        tex.image.alpha_mode = "CHANNEL_PACKED"  # keep the colour under see-through pixels
+        bsdf.inputs["Roughness"].default_value = 1.0
+        bsdf.inputs["Metallic"].default_value = 0.0
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        see_through = info["surface"] in (CUT, BLEND)
+        if see_through:
+            nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+        done[mat.name] = "matte, see-through" if see_through else "matte"
+    return done

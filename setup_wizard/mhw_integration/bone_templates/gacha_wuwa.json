@@ -1,0 +1,431 @@
+{
+  "preset_info": {
+    "name": "Wuthering Waves",
+    "type": "X_PRESET",
+    "version": "1.0",
+    "description": "Wuthering Waves character bones (Bip001...). Made for gacha-setup-mhw from Chisa, Lynae and Anna.",
+    "category": "Gacha games"
+  },
+  "exclude": [
+    "Root",
+    "Bip001",
+    "MarkCase",
+    "HitCase",
+    "WingCase",
+    "MiddleCase",
+    "*SuspensionCase",
+    "WeaponProp*",
+    "HuluProp*",
+    "CameraPosition"
+  ],
+  "mappings": {
+    "pelvis": {
+      "main": [
+        "Bip001Pelvis"
+      ],
+      "aux": [
+        "Bone_Pelvis_M",
+        "Bip001_Leg_L_M",
+        "Bip001_Leg_L_F",
+        "Bip001_Leg_L_B",
+        "Bip001_Leg_R_M",
+        "Bip001_Leg_R_F",
+        "Bip001_Leg_R_B"
+      ]
+    },
+    "spine_01": {
+      "main": [
+        "Bip001Spine"
+      ],
+      "aux": []
+    },
+    "spine_02": {
+      "main": [
+        "Bip001Spine1"
+      ],
+      "aux": []
+    },
+    "spine_03": {
+      "main": [
+        "Bip001Spine2"
+      ],
+      "aux": []
+    },
+    "neck": {
+      "main": [
+        "Bip001Neck"
+      ],
+      "aux": []
+    },
+    "head": {
+      "main": [
+        "Bip001Head"
+      ],
+      "aux": [
+        "Facial_CheekLine_A_01_L",
+        "Facial_CheekLine_A_01_R",
+        "Facial_EyebrowLine_A_01_L",
+        "Facial_EyebrowLine_A_01_R",
+        "Facial_EyebrowLine_B_01_L",
+        "Facial_EyebrowLine_B_01_R",
+        "Facial_EyebrowLine_C_01_L",
+        "Facial_EyebrowLine_C_01_R",
+        "Facial_EyeLine_A_01_L",
+        "Facial_EyeLine_A_01_R",
+        "Facial_EyeLine_B_01_L",
+        "Facial_EyeLine_B_01_R",
+        "Facial_EyeLine_C_01_L",
+        "Facial_EyeLine_C_01_R",
+        "Facial_EyeLine_D_01_L",
+        "Facial_EyeLine_D_01_R",
+        "Facial_FaceLine_A_01_L",
+        "Facial_FaceLine_A_01_M",
+        "Facial_FaceLine_A_01_R",
+        "Facial_FaceLine_B_01_L",
+        "Facial_FaceLine_B_01_R",
+        "Facial_FaceLine_C_01_L",
+        "Facial_FaceLine_C_01_R",
+        "Facial_FaceLine_D_01_L",
+        "Facial_FaceLine_D_01_R",
+        "Facial_MouthLine_A_01_L",
+        "Facial_MouthLine_A_01_M",
+        "Facial_MouthLine_A_01_R",
+        "Facial_MouthLine_B_01_M",
+        "Facial_SqueezeUp_A_01_M",
+        "Facial_SqueezeLow_A_01_M"
+      ]
+    },
+    "clavicle_L": {
+      "main": [
+        "Bip001LClavicle"
+      ],
+      "aux": [
+        "Bip001_Shoulder_L_M",
+        "Bip001_Shoulder_L_F"
+      ]
+    },
+    "upperarm_L": {
+      "main": [
+        "Bip001LUpperArm"
+      ],
+      "aux": [
+        "Bip001LUpArmTwist",
+        "Bip001LUpArmTwist1",
+        "Bip001LUpArmTwist2",
+        "Bone_UpArmTwist3_L"
+      ]
+    },
+    "forearm_L": {
+      "main": [
+        "Bip001LForearm"
+      ],
+      "aux": [
+        "Bip001LForeTwist",
+        "Bip001LForeTwist1",
+        "Bone_HandTwist_L",
+        "Bip001_L_Elbow_F",
+        "Bip001_L_Elbow_B"
+      ]
+    },
+    "hand_L": {
+      "main": [
+        "Bip001LHand"
+      ],
+      "aux": []
+    },
+    "thigh_L": {
+      "main": [
+        "Bip001LThigh"
+      ],
+      "aux": [
+        "Bip001LThighTwist",
+        "Bip001LThighTwist1",
+        "Bone_ThighTwist2_L"
+      ]
+    },
+    "shin_L": {
+      "main": [
+        "Bip001LCalf",
+        "Bip001_L_Calf"
+      ],
+      "aux": [
+        "Bip001_L_CalfTwist",
+        "Bone_Calf_L",
+        "Bip001_L_Knee_F",
+        "Bip001_L_Knee_B"
+      ]
+    },
+    "foot_L": {
+      "main": [
+        "Bip001LFoot"
+      ],
+      "aux": [
+        "Bone_Foot_L"
+      ]
+    },
+    "toe_L": {
+      "main": [
+        "Bip001LToe0"
+      ],
+      "aux": [
+        "Bone_Toe001_L"
+      ]
+    },
+    "thumb_01_L": {
+      "main": [
+        "Bip001LFinger0"
+      ],
+      "aux": []
+    },
+    "thumb_02_L": {
+      "main": [
+        "Bip001LFinger01"
+      ],
+      "aux": []
+    },
+    "thumb_03_L": {
+      "main": [
+        "Bip001LFinger02"
+      ],
+      "aux": []
+    },
+    "index_01_L": {
+      "main": [
+        "Bip001LFinger1"
+      ],
+      "aux": []
+    },
+    "index_02_L": {
+      "main": [
+        "Bip001LFinger11"
+      ],
+      "aux": []
+    },
+    "index_03_L": {
+      "main": [
+        "Bip001LFinger12"
+      ],
+      "aux": []
+    },
+    "middle_01_L": {
+      "main": [
+        "Bip001LFinger2"
+      ],
+      "aux": []
+    },
+    "middle_02_L": {
+      "main": [
+        "Bip001LFinger21"
+      ],
+      "aux": []
+    },
+    "middle_03_L": {
+      "main": [
+        "Bip001LFinger22"
+      ],
+      "aux": []
+    },
+    "ring_01_L": {
+      "main": [
+        "Bip001LFinger3"
+      ],
+      "aux": []
+    },
+    "ring_02_L": {
+      "main": [
+        "Bip001LFinger31"
+      ],
+      "aux": []
+    },
+    "ring_03_L": {
+      "main": [
+        "Bip001LFinger32"
+      ],
+      "aux": []
+    },
+    "pinky_01_L": {
+      "main": [
+        "Bip001LFinger4"
+      ],
+      "aux": []
+    },
+    "pinky_02_L": {
+      "main": [
+        "Bip001LFinger41"
+      ],
+      "aux": []
+    },
+    "pinky_03_L": {
+      "main": [
+        "Bip001LFinger42"
+      ],
+      "aux": []
+    },
+    "clavicle_R": {
+      "main": [
+        "Bip001RClavicle"
+      ],
+      "aux": [
+        "Bip001_Shoulder_R_M",
+        "Bip001_Shoulder_R_F"
+      ]
+    },
+    "upperarm_R": {
+      "main": [
+        "Bip001RUpperArm"
+      ],
+      "aux": [
+        "Bip001RUpArmTwist",
+        "Bip001RUpArmTwist1",
+        "Bip001RUpArmTwist2",
+        "Bone_UpArmTwist3_R"
+      ]
+    },
+    "forearm_R": {
+      "main": [
+        "Bip001RForearm"
+      ],
+      "aux": [
+        "Bip001RForeTwist",
+        "Bip001RForeTwist1",
+        "Bone_HandTwist_R",
+        "Bip001_R_Elbow_F",
+        "Bip001_R_Elbow_B"
+      ]
+    },
+    "hand_R": {
+      "main": [
+        "Bip001RHand"
+      ],
+      "aux": []
+    },
+    "thigh_R": {
+      "main": [
+        "Bip001RThigh"
+      ],
+      "aux": [
+        "Bip001RThighTwist",
+        "Bip001RThighTwist1",
+        "Bone_ThighTwist2_R"
+      ]
+    },
+    "shin_R": {
+      "main": [
+        "Bip001RCalf",
+        "Bip001_R_Calf"
+      ],
+      "aux": [
+        "Bip001_R_CalfTwist",
+        "Bone_Calf_R",
+        "Bip001_R_Knee_F",
+        "Bip001_R_Knee_B"
+      ]
+    },
+    "foot_R": {
+      "main": [
+        "Bip001RFoot"
+      ],
+      "aux": [
+        "Bone_Foot_R"
+      ]
+    },
+    "toe_R": {
+      "main": [
+        "Bip001RToe0"
+      ],
+      "aux": [
+        "Bone_Toe001_R"
+      ]
+    },
+    "thumb_01_R": {
+      "main": [
+        "Bip001RFinger0"
+      ],
+      "aux": []
+    },
+    "thumb_02_R": {
+      "main": [
+        "Bip001RFinger01"
+      ],
+      "aux": []
+    },
+    "thumb_03_R": {
+      "main": [
+        "Bip001RFinger02"
+      ],
+      "aux": []
+    },
+    "index_01_R": {
+      "main": [
+        "Bip001RFinger1"
+      ],
+      "aux": []
+    },
+    "index_02_R": {
+      "main": [
+        "Bip001RFinger11"
+      ],
+      "aux": []
+    },
+    "index_03_R": {
+      "main": [
+        "Bip001RFinger12"
+      ],
+      "aux": []
+    },
+    "middle_01_R": {
+      "main": [
+        "Bip001RFinger2"
+      ],
+      "aux": []
+    },
+    "middle_02_R": {
+      "main": [
+        "Bip001RFinger21"
+      ],
+      "aux": []
+    },
+    "middle_03_R": {
+      "main": [
+        "Bip001RFinger22"
+      ],
+      "aux": []
+    },
+    "ring_01_R": {
+      "main": [
+        "Bip001RFinger3"
+      ],
+      "aux": []
+    },
+    "ring_02_R": {
+      "main": [
+        "Bip001RFinger31"
+      ],
+      "aux": []
+    },
+    "ring_03_R": {
+      "main": [
+        "Bip001RFinger32"
+      ],
+      "aux": []
+    },
+    "pinky_01_R": {
+      "main": [
+        "Bip001RFinger4"
+      ],
+      "aux": []
+    },
+    "pinky_02_R": {
+      "main": [
+        "Bip001RFinger41"
+      ],
+      "aux": []
+    },
+    "pinky_03_R": {
+      "main": [
+        "Bip001RFinger42"
+      ],
+      "aux": []
+    }
+  }
+}

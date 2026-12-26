@@ -18,9 +18,11 @@ Implements the verified MHW cel-shading outline algorithm from
 """
 
 from collections import defaultdict
+import math
 import re
 import bpy
 import bmesh
+import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
@@ -312,6 +314,7 @@ def _classify_vertex_zones(obj, thicknesses_mm, is_face=False):
 
 
 _BLINK_KEYS = re.compile(r"blink|clos|wink|biyan|eyesclo|まばたき|ウィンク|半闭|闭眼|^(?:jt)?eye\d+$", re.I)
+_MOUTH_KEYS = re.compile(r"^m_|mouth|lip|jaw", re.I)  # "M_Close" closes the mouth, not the eyes
 _EYE_MATERIAL = re.compile(r"eye(?!brow|_?lash|_?shadow|_?mask)|iris|pupil", re.I)
 _FACE_DETAIL = re.compile(r"eye|iris|pupil|brow|lash|teeth|tooth|tongue|mouth|highlight|gaogaung|gaoguang", re.I)
 
@@ -351,6 +354,15 @@ def _eye_centers(face_obj, arm):
     return [inv @ (arm.matrix_world @ b.head_local) for b in loose]
 
 
+_RAYS = [Vector((math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)))
+         for e in (-1.2, -0.7, -0.2, 0.2, 0.7, 1.2) for a in (k * math.pi / 6 for k in range(12))]
+
+
+def _is_enclosed(face_tree, co):
+    """True when no ray from this point gets out of the face, so the point is inside the closed mouth."""
+    return all(face_tree.ray_cast(co + d * 0.0008, d, 1.0)[0] is not None for d in _RAYS)
+
+
 def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.00015):
     """Identify face vertices excluded from outline shells per ``outlines-cel-shading.md`` §4A.
 
@@ -360,7 +372,7 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
     3. Eye-socket proximity (< 3.2 cm from Eye_L/Eye_R and forward-facing ``smooth_n.y < -0.15``).
     4. Frontal nose & mouth box (``|x| < 3.0 cm``, ``eye_z-6.0 cm < z < eye_z+0.8 cm``,
        ``y < eye_y+1.5 cm``, ``smooth_n.y < -0.30``).
-    5. Mouth interior / teeth / tongue / eye weighted vertices (> 0.25) and jaw-open morphs (> 2 mm).
+    5. Mouth interior / teeth / tongue / eye weighted vertices (> 0.25) and enclosed jaw-open morphs (> 2 mm).
     """
     me = face_obj.data
     excluded = set()
@@ -405,7 +417,7 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
         basis = me.shape_keys.key_blocks[0]
         blink_keys = [
             kb for kb in me.shape_keys.key_blocks[1:]
-            if _BLINK_KEYS.search(kb.name)
+            if _BLINK_KEYS.search(kb.name) and not _MOUTH_KEYS.search(kb.name)
         ]
         for kb in blink_keys:
             for vi, (p, b) in enumerate(zip(kb.data, basis.data)):
@@ -456,13 +468,15 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
                     stats["nose_mouth_excluded"] += 1
                 excluded.add(vi)
 
-        # 5b. Jaw-open morph vertices inside mouth box
+        # 5b. Jaw-open morph vertices inside mouth box. A wide jaw also moves the chin: that keeps its line
+        face_tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
         for vi in jaw_verts:
             v = me.vertices[vi]
             if (
                 abs(v.co.x) < 0.032
                 and (eye_z - 0.068) < v.co.z < (eye_z - 0.015)
                 and v.co.y > (eye_y - 0.035)
+                and _is_enclosed(face_tree, v.co)
             ):
                 if vi not in excluded:
                     stats["mouth_interior_excluded"] += 1
@@ -482,6 +496,63 @@ def _collect_face_excluded_vertices(face_obj, smooth_n, blink_threshold_m=0.0001
                 excluded.add(vi)
 
     return excluded, stats
+
+
+def _face_shape_offsets(me):
+    """``{shape name: how far it moves every vertex}`` for the shapes of a face."""
+    if not me.shape_keys:
+        return {}
+
+    def coords(kb):
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        kb.data.foreach_get("co", co)
+        return co.reshape(-1, 3)
+
+    basis = coords(me.shape_keys.key_blocks[0])
+    return {kb.name: coords(kb) - basis for kb in me.shape_keys.key_blocks[1:]}
+
+
+def _add_face_shapes(shell, offsets, parents):
+    """Give a face outline the shapes of its face, so the line follows the mouth instead of staying behind."""
+    me = shell.data
+    rest = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", rest)
+    moving = {n: o[parents] for n, o in offsets.items() if len(parents) and np.abs(o[parents]).max() > 1e-5}
+    if not moving:
+        return 0
+    shell.shape_key_add(name="Basis", from_mix=False)
+    for name, offset in moving.items():
+        kb = shell.shape_key_add(name=name, from_mix=False)
+        kb.data.foreach_set("co", rest + offset.ravel())
+        kb.value = 0.0
+    return len(moving)
+
+
+def _delete_enclosed_parts(bm, face_tree):
+    """Delete the loose parts of a face outline that lie inside the closed mouth. Returns the vertex count.
+
+    They are invisible at rest but show as dark strips in the open mouth. A part is inside when no ray
+    from any of its vertices gets out of the face.
+    """
+    seen, inside = set(), []
+    for start in bm.verts:
+        if start in seen:
+            continue
+        seen.add(start)
+        part, todo = [], [start]
+        while todo:
+            v = todo.pop()
+            part.append(v)
+            for e in v.link_edges:
+                other = e.other_vert(v)
+                if other not in seen:
+                    seen.add(other)
+                    todo.append(other)
+        if all(_is_enclosed(face_tree, v.co) for v in part):
+            inside += part
+    if inside:
+        bmesh.ops.delete(bm, geom=inside, context="VERTS")
+    return len(inside)
 
 
 def generate_mhw_outlines(
@@ -607,7 +678,8 @@ def generate_mhw_outlines(
                 for kb in me.shape_keys.key_blocks:
                     kb.data[vi].co += delta
 
-        # Remove shape keys from outline shell (static-rest skinned shell)
+        # Shape keys would get in the way below; the face gets its own back at the end
+        shape_offsets = _face_shape_offsets(me) if is_face else {}
         if me.shape_keys:
             bpy.ops.object.select_all(action="DESELECT")
             dup.select_set(True)
@@ -642,6 +714,10 @@ def generate_mhw_outlines(
         loose_v = [bv for bv in bm.verts if not bv.link_faces]
         if loose_v:
             bmesh.ops.delete(bm, geom=loose_v, context="VERTS")
+
+        if is_face:
+            face_excl_stats["enclosed_parts_deleted"] = _delete_enclosed_parts(
+                bm, BVHTree.FromPolygons(src_coords, [p.vertices for p in obj.data.polygons]))
 
         # Flip triangle winding so front faces point inward (backface-culled inverted hull)
         if bm.faces:
@@ -679,8 +755,8 @@ def generate_mhw_outlines(
         # Clean to 1 UV map (UV0) and remove color mask attributes
         uvs = me.uv_layers
         if len(uvs) > 1:
-            for uv in list(uvs)[1:]:
-                uvs.remove(uv)
+            for uv_name in [uv.name for uv in uvs][1:]:
+                uvs.remove(uvs[uv_name])
         if len(uvs) == 1:
             uvs[0].name = "UV0"
         elif len(uvs) == 0:
@@ -695,6 +771,7 @@ def generate_mhw_outlines(
         dup["Mod3_Mesh_ShadowFlag"] = 17
         if hasattr(dup, "visible_shadow"):
             dup.visible_shadow = False
+        face_shapes = _add_face_shapes(dup, shape_offsets, surviving_parent_indices)
         me.update()
 
         nv = len(me.vertices)
@@ -713,6 +790,7 @@ def generate_mhw_outlines(
             "max_weights_per_vert": max_w,
             "blink_verts_masked": face_excl_stats.get("blink_excluded", 0),
             "face_exclusions": face_excl_stats,
+            "face_shapes": face_shapes,
             "shadow_flag": dup["Mod3_Mesh_ShadowFlag"],
         })
 
