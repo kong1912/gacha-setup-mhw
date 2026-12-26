@@ -15,6 +15,7 @@ from bpy.types import Operator
 
 TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "bone_templates")
 TOOLKIT_PRESET_DIR = os.path.join("assets", "presets", "import")
+HANGS_BELOW = 0.05  # metres a train may hang under the soles before the toolkit's floor option goes wrong
 
 
 def template_files():
@@ -47,6 +48,33 @@ def matching_template(armature):
     return None
 
 
+def stand_on_floor(context, armature, mappings):
+    """Put the soles on the floor when clothes hang below them. Returns how far they hang (m), 0.0 when they do not.
+
+    The toolkit takes the lowest point of the whole model for the floor and scales the arms to the hunter's
+    height, so a long train makes the character much too small.
+    """
+    feet = {name for slot in ("foot_L", "foot_R", "toe_L", "toe_R") for key in ("main", "aux")
+            for name in mappings[slot][key]}
+    lowest = sole = None
+    for obj in context.scene.objects:
+        if obj.type != "MESH" or not any(m.type == "ARMATURE" and m.object == armature for m in obj.modifiers):
+            continue
+        groups = {g.index for g in obj.vertex_groups if g.name in feet}
+        for v in obj.data.vertices:
+            z = (obj.matrix_world @ v.co).z
+            lowest = z if lowest is None else min(lowest, z)
+            if (sole is None or z < sole) and sum(g.weight for g in v.groups if g.group in groups) > 0.5:
+                sole = z
+    if sole is None or sole - lowest < HANGS_BELOW:
+        return 0.0
+    world = armature.matrix_world.copy()
+    world.translation.z -= sole
+    armature.matrix_world = world
+    context.view_layer.update()
+    return sole - lowest
+
+
 def select_in_toolkit(scene, filename):
     """Pick the template in every toolkit menu this version has. Returns how many were set."""
     count = 0
@@ -68,7 +96,7 @@ class MHW_OT_AddBoneTemplates(Operator):
     """Add the gacha bone templates to Modding Toolkit and pick the right one for the active skeleton"""
     bl_idname = "mhw_gacha.add_bone_templates"
     bl_label = "Add Bone Templates to Modding Toolkit"
-    bl_options = {"REGISTER"}
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
         target = find_toolkit_preset_dir()
@@ -94,7 +122,14 @@ class MHW_OT_AddBoneTemplates(Operator):
             self.report({"WARNING"}, f"Bone templates added. Pick {filename} in Modding Toolkit yourself.")
             return {"FINISHED"}
         with open(os.path.join(TEMPLATE_DIR, filename), encoding="utf-8") as f:
-            name = json.load(f)["preset_info"]["name"]
+            template = json.load(f)
+        name = template["preset_info"]["name"]
+        hangs = stand_on_floor(context, armature, template["mappings"])
+        if hangs:
+            self.report({"WARNING"}, f"Bone template picked: {name}. Clothes hang {hangs * 100:.0f} cm below the feet: "
+                                     "in One-Click Convert, untick \"Put the lowest mesh point on the ground\", "
+                                     "or the character becomes too small.")
+            return {"FINISHED"}
         self.report({"INFO"}, f"Bone template picked: {name}.")
         return {"FINISHED"}
 

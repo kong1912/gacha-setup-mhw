@@ -114,7 +114,7 @@ In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel
 | `mhw_gacha.set_physics` | **Set Cloth and Hair Physics**: gives every CTC chain the settings of what it is (bangs, side hair, back hair, hair ribbon, chest, skirt, coat, sleeve, collar, tie, strap). With chains selected it changes only those; **Set Selected Chains As** picks the kind by hand |
 | `mhw_gacha.add_head_ball` | **Add Head Ball**: adds (or updates) the collision ball on `MhBone_004` that keeps the bangs out of the face, sized to the bangs |
 | `mhw_gacha.check_my_mod` | **Check My Mod**: run it before exporting. Lists the mistakes that broke earlier ports (points without a bone, shiny materials, outlines drawn from both sides, parts without a game material, face shapes left on, bangs without a head ball, untouched physics) and how to fix each one. Changes nothing |
-| `mhw_gacha.add_bone_templates` | Adds the bone template for Wuthering Waves to Modding Toolkit and picks it when the active skeleton uses those names (made from Chisa, Lynae and Anna) |
+| `mhw_gacha.add_bone_templates` | Adds the bone templates for Wuthering Waves, Genshin Impact and Honkai: Star Rail (also fits Nexus Anima) to Modding Toolkit and picks the one whose names the active skeleton uses. When clothes hang below the feet it puts the soles on the floor and tells you which option to untick in One-Click Convert |
 
 **After any weight change** (hunter skeleton, face bones, cloth chains) run **Sync Outline + Lining Weights**. Otherwise the outlines and linings slide through the cloth. If you will rig the face later, you can also turn on **Defer Face Outline** and build that outline at the end.
 

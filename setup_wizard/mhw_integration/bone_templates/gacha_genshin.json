@@ -1,0 +1,373 @@
+{
+  "preset_info": {
+    "name": "Genshin Impact",
+    "type": "X_PRESET",
+    "version": "1.0",
+    "description": "Genshin Impact character bones (Bip001 L Thigh...). Made for gacha-setup-mhw from Anastasya.",
+    "category": "Gacha games"
+  },
+  "exclude": [
+    "Bip001",
+    "Bip001 *Nub",
+    "AO_*",
+    "HitObject*",
+    "PRIVATE_*",
+    "WeaponL",
+    "WeaponR",
+    "CatalystL",
+    "CatalystR",
+    "CameraLook",
+    "MoveHead",
+    "FocusAnchor",
+    "BubbleAttachPoint"
+  ],
+  "mappings": {
+    "pelvis": {
+      "main": [
+        "Bip001 Pelvis"
+      ],
+      "aux": [
+        "+PelvisTwist CF A01"
+      ]
+    },
+    "spine_01": {
+      "main": [
+        "Bip001 Spine"
+      ],
+      "aux": []
+    },
+    "spine_02": {
+      "main": [
+        "Bip001 Spine1"
+      ],
+      "aux": []
+    },
+    "spine_03": {
+      "main": [
+        "Bip001 Spine2"
+      ],
+      "aux": []
+    },
+    "neck": {
+      "main": [
+        "Bip001 Neck"
+      ],
+      "aux": []
+    },
+    "head": {
+      "main": [
+        "Bip001 Head"
+      ],
+      "aux": [
+        "+EyeBone L A01",
+        "+EyeBone L A02",
+        "+EyeBone R A01",
+        "+EyeBone R A02",
+        "+ToothBone D A01",
+        "+ToothBone U A01",
+        "Bone_Ear01_L",
+        "Bone_Ear01_R"
+      ]
+    },
+    "clavicle_L": {
+      "main": [
+        "Bip001 L Clavicle"
+      ],
+      "aux": [
+        "Bone_ShoulderA01_L"
+      ]
+    },
+    "upperarm_L": {
+      "main": [
+        "Bip001 L UpperArm"
+      ],
+      "aux": [
+        "+UpperArmTwist L A01",
+        "+UpperArmTwist L A02"
+      ]
+    },
+    "forearm_L": {
+      "main": [
+        "Bip001 L Forearm"
+      ],
+      "aux": [
+        "Bone_ForearmTwist01_L",
+        "Bone_Elbow01_L"
+      ]
+    },
+    "hand_L": {
+      "main": [
+        "Bip001 L Hand"
+      ],
+      "aux": []
+    },
+    "thigh_L": {
+      "main": [
+        "Bip001 L Thigh"
+      ],
+      "aux": [
+        "Bone_ThighTwist01_L"
+      ]
+    },
+    "shin_L": {
+      "main": [
+        "Bip001 L Calf"
+      ],
+      "aux": [
+        "Bone_Knee01_L"
+      ]
+    },
+    "foot_L": {
+      "main": [
+        "Bip001 L Foot"
+      ],
+      "aux": []
+    },
+    "toe_L": {
+      "main": [
+        "Bip001 L Toe0"
+      ],
+      "aux": []
+    },
+    "thumb_01_L": {
+      "main": [
+        "Bip001 L Finger0"
+      ],
+      "aux": []
+    },
+    "thumb_02_L": {
+      "main": [
+        "Bip001 L Finger01"
+      ],
+      "aux": []
+    },
+    "thumb_03_L": {
+      "main": [
+        "Bip001 L Finger02"
+      ],
+      "aux": []
+    },
+    "index_01_L": {
+      "main": [
+        "Bip001 L Finger1"
+      ],
+      "aux": []
+    },
+    "index_02_L": {
+      "main": [
+        "Bip001 L Finger11"
+      ],
+      "aux": []
+    },
+    "index_03_L": {
+      "main": [
+        "Bip001 L Finger12"
+      ],
+      "aux": []
+    },
+    "middle_01_L": {
+      "main": [
+        "Bip001 L Finger2"
+      ],
+      "aux": []
+    },
+    "middle_02_L": {
+      "main": [
+        "Bip001 L Finger21"
+      ],
+      "aux": []
+    },
+    "middle_03_L": {
+      "main": [
+        "Bip001 L Finger22"
+      ],
+      "aux": []
+    },
+    "ring_01_L": {
+      "main": [
+        "Bip001 L Finger3"
+      ],
+      "aux": []
+    },
+    "ring_02_L": {
+      "main": [
+        "Bip001 L Finger31"
+      ],
+      "aux": []
+    },
+    "ring_03_L": {
+      "main": [
+        "Bip001 L Finger32"
+      ],
+      "aux": []
+    },
+    "pinky_01_L": {
+      "main": [
+        "Bip001 L Finger4"
+      ],
+      "aux": []
+    },
+    "pinky_02_L": {
+      "main": [
+        "Bip001 L Finger41"
+      ],
+      "aux": []
+    },
+    "pinky_03_L": {
+      "main": [
+        "Bip001 L Finger42"
+      ],
+      "aux": []
+    },
+    "clavicle_R": {
+      "main": [
+        "Bip001 R Clavicle"
+      ],
+      "aux": [
+        "Bone_ShoulderA01_R"
+      ]
+    },
+    "upperarm_R": {
+      "main": [
+        "Bip001 R UpperArm"
+      ],
+      "aux": [
+        "+UpperArmTwist R A01",
+        "+UpperArmTwist R A02"
+      ]
+    },
+    "forearm_R": {
+      "main": [
+        "Bip001 R Forearm"
+      ],
+      "aux": [
+        "Bone_ForearmTwist01_R",
+        "Bone_Elbow01_R"
+      ]
+    },
+    "hand_R": {
+      "main": [
+        "Bip001 R Hand"
+      ],
+      "aux": []
+    },
+    "thigh_R": {
+      "main": [
+        "Bip001 R Thigh"
+      ],
+      "aux": [
+        "Bone_ThighTwist01_R"
+      ]
+    },
+    "shin_R": {
+      "main": [
+        "Bip001 R Calf"
+      ],
+      "aux": [
+        "Bone_Knee01_R"
+      ]
+    },
+    "foot_R": {
+      "main": [
+        "Bip001 R Foot"
+      ],
+      "aux": []
+    },
+    "toe_R": {
+      "main": [
+        "Bip001 R Toe0"
+      ],
+      "aux": []
+    },
+    "thumb_01_R": {
+      "main": [
+        "Bip001 R Finger0"
+      ],
+      "aux": []
+    },
+    "thumb_02_R": {
+      "main": [
+        "Bip001 R Finger01"
+      ],
+      "aux": []
+    },
+    "thumb_03_R": {
+      "main": [
+        "Bip001 R Finger02"
+      ],
+      "aux": []
+    },
+    "index_01_R": {
+      "main": [
+        "Bip001 R Finger1"
+      ],
+      "aux": []
+    },
+    "index_02_R": {
+      "main": [
+        "Bip001 R Finger11"
+      ],
+      "aux": []
+    },
+    "index_03_R": {
+      "main": [
+        "Bip001 R Finger12"
+      ],
+      "aux": []
+    },
+    "middle_01_R": {
+      "main": [
+        "Bip001 R Finger2"
+      ],
+      "aux": []
+    },
+    "middle_02_R": {
+      "main": [
+        "Bip001 R Finger21"
+      ],
+      "aux": []
+    },
+    "middle_03_R": {
+      "main": [
+        "Bip001 R Finger22"
+      ],
+      "aux": []
+    },
+    "ring_01_R": {
+      "main": [
+        "Bip001 R Finger3"
+      ],
+      "aux": []
+    },
+    "ring_02_R": {
+      "main": [
+        "Bip001 R Finger31"
+      ],
+      "aux": []
+    },
+    "ring_03_R": {
+      "main": [
+        "Bip001 R Finger32"
+      ],
+      "aux": []
+    },
+    "pinky_01_R": {
+      "main": [
+        "Bip001 R Finger4"
+      ],
+      "aux": []
+    },
+    "pinky_02_R": {
+      "main": [
+        "Bip001 R Finger41"
+      ],
+      "aux": []
+    },
+    "pinky_03_R": {
+      "main": [
+        "Bip001 R Finger42"
+      ],
+      "aux": []
+    }
+  }
+}

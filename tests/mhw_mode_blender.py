@@ -383,7 +383,7 @@ from setup_wizard.mhw_integration import mhw_bone_templates  # noqa: E402
 for template in mhw_bone_templates.template_files():
     mappings = json.loads((Path(mhw_bone_templates.TEMPLATE_DIR) / template).read_text(encoding="utf-8"))["mappings"]
     mains = [entry["main"][0] for entry in mappings.values()]
-    for names, expected in ((mains, template), ([n.replace("Bip001", "Bip001_") for n in mains], None)):
+    for names, expected in ((mains, template), ([n[:-1] + "_" + n[-1] for n in mains], None)):
         data = bpy.data.armatures.new("Template")
         skeleton = bpy.data.objects.new("Template", data)
         bpy.context.scene.collection.objects.link(skeleton)
@@ -393,6 +393,21 @@ for template in mhw_bone_templates.template_files():
             data.edit_bones.new(n).tail = (0, 0, 1)
         bpy.ops.object.mode_set(mode="OBJECT")
         assert mhw_bone_templates.matching_template(skeleton) == expected
+
+# A train below the feet is not the floor: the soles go to 0, and a character without one stays in place
+for train, hangs in ((-0.8, 0.75), (-0.06, 0.0)):
+    skeleton = bpy.data.objects.new("Train", bpy.data.armatures.new("Train"))
+    dress = bpy.data.objects.new("Train_Mesh", bpy.data.meshes.new("Train_Mesh"))
+    dress.data.from_pydata([(0, 0, -0.05), (0, 0, train), (0, 0, 1)], [], [])
+    for obj in (skeleton, dress):
+        bpy.context.scene.collection.objects.link(obj)
+    dress.parent = skeleton
+    dress.modifiers.new("Armature", "ARMATURE").object = skeleton
+    dress.vertex_groups.new(name=mappings["foot_L"]["main"][0]).add([0], 1.0, "REPLACE")
+    bpy.context.view_layer.update()
+    assert abs(mhw_bone_templates.stand_on_floor(bpy.context, skeleton, mappings) - hangs) < 1e-5
+    assert abs(skeleton.location.z - (0.05 if hangs else 0.0)) < 1e-5
+
 # Physics: what a chain is follows from its body bone and where it hangs
 from collections import Counter  # noqa: E402
 
