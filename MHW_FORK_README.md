@@ -108,6 +108,7 @@ You can also import a model first and then press **Run MHW Prep (any game)** in 
 | `mhw_gacha.sync_face_outline_weights` | Copies the weights of the model to every outline and lining |
 | `mhw_gacha.convert_textures` | Converts the textures |
 | `mhw_gacha.audit_readiness` | Runs the check report |
+| `mhw_gacha.add_bone_templates` | Adds the bone template for Wuthering Waves to Modding Toolkit and picks it when the active skeleton uses those names (made from one character, Chisa) |
 
 **After any weight change** (hunter skeleton, face bones, cloth chains) run **Sync Outline + Lining Weights**. Otherwise the outlines and linings slide through the cloth. If you will rig the face later, you can also turn on **Defer Face Outline** and build that outline at the end.
 

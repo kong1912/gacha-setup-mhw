@@ -299,4 +299,21 @@ assert (work / "out2" / "Mira_Dress_Soft_BML.png").exists()
 arm.pose.bones["Flap_01"].location = (0, 0, 1)
 assert mhw_intake._clear_pose(bpy.context, arm) == 1 and arm.pose.bones["Flap_01"].location.length == 0
 assert is_finger_bone("Bip001LFinger01") and not is_junk_mesh("Lady_Bow") and is_junk_mesh("Face_Mask")
+
+# Bone templates: a skeleton gets one only when its names are spelled exactly the same
+from setup_wizard.mhw_integration import mhw_bone_templates  # noqa: E402
+
+for template in mhw_bone_templates.template_files():
+    mappings = json.loads((Path(mhw_bone_templates.TEMPLATE_DIR) / template).read_text(encoding="utf-8"))["mappings"]
+    mains = [entry["main"][0] for entry in mappings.values()]
+    for names, expected in ((mains, template), ([n.replace("Bip001", "Bip001_") for n in mains], None)):
+        data = bpy.data.armatures.new("Template")
+        skeleton = bpy.data.objects.new("Template", data)
+        bpy.context.scene.collection.objects.link(skeleton)
+        bpy.context.view_layer.objects.active = skeleton
+        bpy.ops.object.mode_set(mode="EDIT")
+        for n in names:
+            data.edit_bones.new(n).tail = (0, 0, 1)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        assert mhw_bone_templates.matching_template(skeleton) == expected
 print("PASS mhw_mode")

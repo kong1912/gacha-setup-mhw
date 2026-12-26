@@ -24,6 +24,7 @@ class MHW_PT_IcebornePipeline(Panel):
 
         col = layout.column(align=True)
         col.operator("mhw_gacha.run_zzz_mhw_prep", text="Run MHW Prep (any game)", icon="PLAY")
+        col.operator("mhw_gacha.add_bone_templates", text="Add Bone Templates to Modding Toolkit", icon="BONE_DATA")
 
         opts = layout.box()
         opts.label(text="MHW Prep Options", icon="PREFERENCES")
