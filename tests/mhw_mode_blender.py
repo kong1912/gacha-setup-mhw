@@ -390,4 +390,47 @@ for template in mhw_bone_templates.template_files():
             data.edit_bones.new(n).tail = (0, 0, 1)
         bpy.ops.object.mode_set(mode="OBJECT")
         assert mhw_bone_templates.matching_template(skeleton) == expected
+# Physics: what a chain is follows from its body bone and where it hangs
+from collections import Counter  # noqa: E402
+
+from setup_wizard.mhw_integration import mhw_physics  # noqa: E402
+
+try:
+    bpy.ops.mhw_gacha.set_physics()
+    raise AssertionError("a scene without chains must be refused")
+except RuntimeError as error:
+    assert "No physics chains" in str(error)
+data = bpy.data.armatures.new("Hunter")
+hunter = bpy.data.objects.new("Hunter", data)
+bpy.context.scene.collection.objects.link(hunter)
+bpy.context.view_layer.objects.active = hunter
+bpy.ops.object.mode_set(mode="EDIT")
+for name, z in (("MhBone_002", 0.2), ("MhBone_004", 0.5)):
+    bone = data.edit_bones.new(name)
+    bone.head, bone.tail = (0, 0, z), (0, 0, z + 0.1)
+bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def chain(anchor, material, *points):
+    return mhw_physics.Chain(None, hunter, ["b"] * len(points), [], anchor, np.array(points, float),
+                             Counter({material: 1.0}))
+
+
+chains = {
+    "BANGS": chain(4, "MI_XBangs", (0, -11, 59), (0, -11, 52)),
+    "SIDE_HAIR": chain(4, "MI_XHair", (8, 0, 55), (9, -4, 20)),
+    "BACK_HAIR": chain(4, "MI_XHair", (0, 7, 55), (0, 12, 0)),
+    "RIBBON": chain(4, "MI_XCloth", (0, 7, 55), (0, 12, 40)),
+    "SLEEVE": chain(43, "MI_XCloth", (70, 5, 34), (72, 5, 30)),
+    "STRAP": chain(16, "MI_XCloth", (10, 0, -97), (10, 0, -100)),
+    "COAT": chain(2, "MI_XCloth", (12, -5, 21.6), (21, -4, -19)),
+    "SKIRT": chain(2, "MI_XCloth", (0.5, -12, 12), (0.5, -14, -12)),
+    "TIE": chain(2, "MI_XCloth", (0, -14, 31), (0, -15, 15)),
+    "CHEST": chain(2, "MI_XBody", (5, -3, 27), (7, -18, 26)),
+}
+for kind, c in chains.items():
+    assert mhw_physics.guess_kind(c, list(chains.values())) == kind, kind
+assert mhw_physics.angle_limits(chains["SIDE_HAIR"], "SIDE_HAIR") == [2.0, 8.0]
+# 10.07 cm from the ball centre to the nearest joint, less the joint radius and the clearance
+assert abs(mhw_physics.head_ball_radius(hunter, [chains["BANGS"]]) - (math.hypot(9.5, 3.35) - 0.7)) < 0.01
 print("PASS mhw_mode")

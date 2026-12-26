@@ -26,6 +26,12 @@ class MHW_PT_IcebornePipeline(Panel):
         col.operator("mhw_gacha.run_zzz_mhw_prep", text="Run MHW Prep (any game)", icon="PLAY")
         col.operator("mhw_gacha.make_face_shapes", text="Make MHW Face Shapes", icon="SHAPEKEY_DATA")
         col.operator("mhw_gacha.set_up_eyes", text="Make Eyes Look Around", icon="HIDE_OFF")
+
+        phys = layout.column(align=True)
+        phys.label(text="After creating the CTC chains:", icon="PHYSICS")
+        phys.operator("mhw_gacha.set_physics", text="Set Cloth and Hair Physics", icon="FORCE_WIND").kind = "AUTO"
+        phys.operator_menu_enum("mhw_gacha.set_physics", "kind", text="Set Selected Chains As", icon="RESTRICT_SELECT_OFF")
+        phys.operator("mhw_gacha.add_head_ball", text="Add Head Ball", icon="MESH_UVSPHERE")
         col.operator("mhw_gacha.add_bone_templates", text="Add Bone Templates to Modding Toolkit", icon="BONE_DATA")
 
         opts = layout.box()

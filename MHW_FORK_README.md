@@ -111,6 +111,8 @@ In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel
 | `mhw_gacha.audit_readiness` | Runs the check report |
 | `mhw_gacha.make_face_shapes` | Wuthering Waves only: turns the character's own face shapes into the 17 shapes the MHW face plugin looks for, on the face and its outline |
 | `mhw_gacha.set_up_eyes` | **Make Eyes Look Around**: splits the irises from the whites and lets them follow 30% of the game's eye bones. Use it after the face is on the helm skeleton with facial bones |
+| `mhw_gacha.set_physics` | **Set Cloth and Hair Physics**: gives every CTC chain the settings of what it is (bangs, side hair, back hair, hair ribbon, chest, skirt, coat, sleeve, collar, tie, strap). With chains selected it changes only those; **Set Selected Chains As** picks the kind by hand |
+| `mhw_gacha.add_head_ball` | **Add Head Ball**: adds (or updates) the collision ball on `MhBone_004` that keeps the bangs out of the face, sized to the bangs |
 | `mhw_gacha.add_bone_templates` | Adds the bone template for Wuthering Waves to Modding Toolkit and picks it when the active skeleton uses those names (made from Chisa, Lynae and Anna) |
 
 **After any weight change** (hunter skeleton, face bones, cloth chains) run **Sync Outline + Lining Weights**. Otherwise the outlines and linings slide through the cloth. If you will rig the face later, you can also turn on **Defer Face Outline** and build that outline at the end.
@@ -123,7 +125,7 @@ It prepares the model; it does **not** make a mod you can install. These steps c
 
 1. Put the model on the hunter skeleton (T-pose, `MhBone_NNN` bones) and split it into armor pieces, one material per mesh.
 2. Set up the face, for example through HelmFace.
-3. Build the cloth and hair physics (`.ctc` / `.ccl`).
+3. Create the CTC chains and body collisions with Modding Toolkit, then press **Set Cloth and Hair Physics** and **Add Head Ball**.
 4. Export `.mod3`, `.mrl3` and `.tex`, for example with MHW Model Editor and Modding Toolkit.
 5. Check the finished zip with `mod_verify.py` from [mhw-model-modding-skills](https://github.com/kong1912/mhw-model-modding-skills), then test it in game.
 
@@ -153,6 +155,7 @@ Pure Blender (`bpy` + `bmesh` + `numpy`) — **zero external `pip` / `PIL` depen
 - **`mhw_outlines.py`** — Exact metric smooth position-welded normal extrusion (`0.05 mm` quantization grid, `-0.25` dot guard, averaged boundary thicknesses — no Geometry Nodes `/20` scaling; method: [outlines-cel-shading.md](https://github.com/kong1912/mhw-model-modding-skills/blob/main/skills/mhw-textures-paint/reference/outlines-cel-shading.md)): Cloth & Hair `1.85 mm`, Skin `1.50 mm`, Face/Jawline `1.30 mm`, Fingers (`Finger`/`thumb_`/`index_`/`middle_`/`ring_`/`pinky_` weight `> 0.25`) `1.00 mm`. No ink on see-through faces, eyes, brows or lashes. Applies `create_face_outline_mask` + blink-morph (`> 0.15 mm`) + eye-socket/nose/mouth exclusions, flips winding (`use_backface_culling = True`), sets `Mod3_Mesh_ShadowFlag = 17` + `visible_shadow = False`, stores `mhw_parent_vert_idx` for exact weight syncing (used only while the source mesh is unchanged, otherwise nearest surface), and preserves `100%` skin weights (`<= 8` weights/vert).
 - **`mhw_face_shapes.py`** — `mhw_gacha.make_face_shapes`: mixes the 17 plugin shapes from the Wuthering Waves ones. Boosts are measured per character, so a mouth that already opens wide is not stretched further.
 - **`mhw_eyes.py`** — `mhw_gacha.set_up_eyes`: finds the round irises by shape, measures how far they must move forward to stay in front of the whites, and weights them to `MhBone_315` / `MhBone_328`.
+- **`mhw_physics.py`** — the two physics operators above. Works on the chains Modding Toolkit and MHW Model Editor made; the numbers per kind are in `KINDS` and come from one Wuthering Waves character tested in game.
 - **`mhw_textures.py`** — Converts only materials that are still used:
   - Colour picture → `*_BML.png`. Opaque materials get alpha `255`; alpha-clipped ones (lace) are cut at the game's own cutoff (`*_Cut_BML`); blended ones keep their alpha (`*_Soft_BML`, `*_Eye_BML`). Black tights are brightened only on the leg pieces themselves (material with a socks matcap, weighted to the legs, near-black), with one straight curve. Optional MMD atlas override as before.
   - Normal map → `*_NM.png`, green-up like vanilla MHW `[measured: 41 of 42 vanilla maps]`. Unity games are green-up already and stay as they are; the Unreal games (Wuthering Waves, Neverness to Everness, Silver Palace) are green-down and get flipped `[measured]`. Punishing: Gray Raven keeps X in the alpha channel; that is recognised and unpacked. Blue is zeroed (`BC5_UNORM` stores only R and G).
