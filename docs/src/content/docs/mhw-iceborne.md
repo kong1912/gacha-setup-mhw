@@ -7,8 +7,8 @@ description: "Prepare Genshin, Star Rail, Zenless Zone Zero, Wuthering Waves and
 
 **MHW: Iceborne Mode** is an extra in the fork [kong1912/gacha-setup-mhw](https://github.com/kong1912/gacha-setup-mhw). It is not part of the original Gacha Setup. It gets a game character ready to be turned into a Monster Hunter World: Iceborne armor mod.
 
-:::caution[Not tested in game yet]
-Everything on this page was checked in Blender 5.3.1 only, with 12 characters from 10 games.
+:::caution[Tested in game]
+Sparxie (Honkai: Star Rail), Chisa (Wuthering Waves) and Anna (Wuthering Waves) have been checked in game. Anna's look and the rest of her movement passed; her long back-hair physics still needs tuning. The other games have only been checked in Blender 5.3.1, with 12 characters from 10 games.
 :::
 
 ## What it does

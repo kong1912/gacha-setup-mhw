@@ -6,11 +6,21 @@ from bpy.types import PropertyGroup
 
 
 def _on_enable_mhw_mode_update(self, context):
-    """Auto-enforce disable_rigging when MHW: Iceborne Mode is toggled ON."""
-    if self.enable_mhw_mode and context and getattr(context, "scene", None):
-        rigger_props = getattr(context.scene, "character_rigger_props", None)
-        if rigger_props is not None and hasattr(rigger_props, "disable_rigging"):
-            rigger_props.disable_rigging = True
+    """Auto-enforce disable_rigging when MHW mode is ON, and put it back when OFF."""
+    scene = getattr(context, "scene", None) if context else None
+    rigger_props = getattr(scene, "character_rigger_props", None) if scene else None
+    if rigger_props is None or not hasattr(rigger_props, "disable_rigging"):
+        return
+    if self.enable_mhw_mode:
+        if not scene.get("mhw_saved_disable_rigging_valid", False):
+            scene["mhw_saved_disable_rigging"] = bool(rigger_props.disable_rigging)
+            scene["mhw_saved_disable_rigging_valid"] = True
+        rigger_props.disable_rigging = True
+    elif scene.get("mhw_saved_disable_rigging_valid", False):
+        rigger_props.disable_rigging = bool(scene.get("mhw_saved_disable_rigging", False))
+        del scene["mhw_saved_disable_rigging_valid"]
+        if "mhw_saved_disable_rigging" in scene:
+            del scene["mhw_saved_disable_rigging"]
 
 
 class MHWModeProperties(PropertyGroup):
@@ -144,18 +154,12 @@ class MHWModeProperties(PropertyGroup):
 
     output_textures_dir: StringProperty(
         name="MHW Textures Output Dir",
-        description="Target folder for converted MHW _BML / _NM / _RMT PNGs and texconv_manifest.json",
+        description=(
+            "Target folder for converted MHW _BML / _NM / _RMT PNGs and texconv_manifest.json "
+            "(empty uses <source folder>/mhw_textures)"
+        ),
         default="",
         subtype="DIR_PATH",
-    )
-
-    skip_miyabi_arm_lower: BoolProperty(
-        name="Skip Miyabi Right-Arm A-Pose Lowering",
-        description=(
-            "Prevent zzz_miyabi.py from lowering Miyabi's right arm into A-pose "
-            "(MHW requires T-pose; keep right arm horizontal)"
-        ),
-        default=True,
     )
 
 

@@ -423,7 +423,7 @@ hunter = bpy.data.objects.new("Hunter", data)
 bpy.context.scene.collection.objects.link(hunter)
 bpy.context.view_layer.objects.active = hunter
 bpy.ops.object.mode_set(mode="EDIT")
-for name, z in (("MhBone_002", 0.2), ("MhBone_004", 0.5)):
+for name, z in (("MhBone_002", 0.2), ("MhBone_004", 0.5), ("MhBone_300", 0.6)):
     bone = data.edit_bones.new(name)
     bone.head, bone.tail = (0, 0, z), (0, 0, z + 0.1)
 bpy.ops.object.mode_set(mode="OBJECT")
@@ -478,7 +478,33 @@ def to_fix():
     return " | ".join(what for level, what, _ in mhw_check.check_scene(bpy.context.scene) if level == "FIX")
 
 
+def all_lines():
+    return mhw_check.check_scene(bpy.context.scene)
+
+
 assert to_fix() == ""
+assert not any("bent" in what.lower() or "chain mark" in what.lower() for _, what, _ in all_lines())
+
+# Bent skeleton: pose bones away from identity are reported as FIX
+hunter.pose.bones["MhBone_004"].rotation_mode = "XYZ"
+hunter.pose.bones["MhBone_004"].rotation_euler = (0.25, 0.0, 0.0)
+bpy.context.view_layer.update()
+bent_lines = [line for line in all_lines() if line[0] == "FIX" and "MhBone_004" in line[1]]
+assert bent_lines and "Alt+G, Alt+R, Alt+S" in bent_lines[0][2], all_lines()
+hunter.pose.bones["MhBone_004"].rotation_euler = (0.0, 0.0, 0.0)
+bpy.context.view_layer.update()
+assert to_fix() == ""
+
+# Leftover chain marks: warn on hunter bones (< FIRST_PHYSICS_BONE), ignore physics bones
+hunter.pose.bones["MhBone_300"]["chain_role"] = "head"
+assert not any("chain mark" in what.lower() for _, what, _ in all_lines()), all_lines()
+hunter.pose.bones["MhBone_004"]["chain_role"] = "branch_head"
+mark_lines = [line for line in all_lines() if "chain mark" in line[1].lower()]
+assert mark_lines and "MhBone_004" in mark_lines[0][1] and "MhBone_300" not in mark_lines[0][1], mark_lines
+assert "Clear Mark" in mark_lines[0][2] and "Create Directly" in mark_lines[0][2], mark_lines
+del hunter.pose.bones["MhBone_004"]["chain_role"]
+assert not any("chain mark" in what.lower() for _, what, _ in all_lines()), all_lines()
+
 rough.default_value, smile.value = 0.5, 1.0
 part.vertex_groups[0].remove([0])
 assert all(text in to_fix() for text in ("Shiny", "left switched on", "part (1 points)")), to_fix()
@@ -493,7 +519,8 @@ flop = mhw_physics.Chain(bpy.data.objects.new("flop", None), hunter, ["MhBone_00
 find_chains, mhw_check.find_chains = mhw_check.find_chains, lambda scene: [flop]
 mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
 mhw_check.find_chains = find_chains
-assert any("limbs will flop: MhBone_006" in what and "300" not in what for _, what, _ in messages), messages
+assert any("limbs will flop: MhBone_006" in what and "300" not in what and "Clear Mark" in how
+           for _, what, how in messages), messages
 for name, kinds in (("f_arm.ctc", ("MHW_CTC_CHAIN", "MHW_CCL_CAPSULE")), ("f_body.ctc", ("MHW_CTC_CHAIN",))):
     ctc = bpy.data.collections.new(name)
     ctc["~TYPE"] = "MHW_CTC_COLLECTION"
@@ -509,5 +536,40 @@ messages.clear()
 bpy.data.collections["f_arm.ctc"].name, bpy.data.collections["f_body.ctc"].name = "f_mesh.ctc", "f_mesh.ctc.001"
 mhw_check._check_collision_files(lambda *line: messages.append(line))
 assert [what for _, what, _ in messages] == ["No body collisions in f_mesh.ctc.001"], messages
+# Check My Mod must not crash when Modding Toolkit / MHW Model Editor properties are missing
+fake_chains = [mhw_physics.Chain(bpy.data.objects.new(f"fake_chain_{i}", None), hunter,
+                                 ["MhBone_300"], [], 4, np.zeros((1, 3)), Counter()) for i in range(6)]
+mhw_check.find_chains, saved_find_chains = (lambda scene: fake_chains), mhw_check.find_chains
+messages.clear()
+mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
+assert any("Modding Toolkit" in what and "Turn on Modding Toolkit" in how for _, what, how in messages), messages
+no_ccl = bpy.data.objects.new("head_ball_without_settings", None)
+no_ccl["~TYPE"] = "MHW_CCL_SPHERE"
+no_ccl.constraints.new("COPY_LOCATION").subtarget = "MhBone_004"
+bpy.context.scene.collection.objects.link(no_ccl)
+mhw_check.find_chains = lambda scene: [fake_chains[0]]
+messages.clear()
+mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
+assert any("MHW Model Editor" in what for _, what, _ in messages), messages
+bpy.data.objects.remove(no_ccl, do_unlink=True)
+mhw_check.find_chains = saved_find_chains
+
+# MHW mode saves the previous Disable Rigging value and restores it when turned off
+rigger = bpy.context.scene.character_rigger_props
+props = bpy.context.scene.mhw_mode_props
+rigger.disable_rigging = False
+props.enable_mhw_mode = False
+props.enable_mhw_mode = True
+assert rigger.disable_rigging is True
+props.enable_mhw_mode = False
+assert rigger.disable_rigging is False
+
 assert bpy.ops.mhw_gacha.check_my_mod() == {"FINISHED"}
+
+# Run MHW Prep writes textures to <source>/mhw_textures when no output folder is given
+default_summary = work / "sum_default.json"
+assert bpy.ops.mhw_gacha.run_zzz_mhw_prep(source_dir=str(work), report_output_path=str(default_summary)) == {"FINISHED"}
+default_report = json.loads(default_summary.read_text())
+assert default_report["textures"].get("texture_count", 0) > 0, default_report.get("textures")
+assert (work / "mhw_textures" / "texconv_manifest.json").is_file()
 print("PASS mhw_mode")
