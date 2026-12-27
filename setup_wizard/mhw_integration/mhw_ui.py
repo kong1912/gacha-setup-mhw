@@ -58,7 +58,6 @@ class MHW_PT_IcebornePipeline(Panel):
             note.label(text="If rigging CH-04 anime face bones afterwards,", icon="INFO")
             note.label(text="run Sync Outline + Lining Weights or defer face outline.")
         opts.prop(props, "lift_matcap_tights")
-        opts.prop(props, "skip_miyabi_arm_lower")
         opts.prop(props, "mmd_atlas_override_path")
         opts.prop(props, "output_textures_dir")
 

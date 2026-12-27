@@ -226,7 +226,11 @@ def check_physics(scene, add):
     if limbs:
         add(FIX, f"Physics on the hunter's own bones, limbs will flop: {_names(limbs)}",
             "Delete the CTC chains, then Pose Mode, A, Clear Mark, then One-Click Create Chain with 'Create Directly' ticked")
-    if len(chains) > 5 and len({round(c.obj.mhw_ctc_chain.Gravity[1], 3) for c in chains}) == 1:
+    missing = [c.obj.name for c in chains if not hasattr(c.obj, "mhw_ctc_chain")]
+    if missing:
+        add(FIX, f"Physics settings cannot be checked: Modding Toolkit is not enabled ({_names(missing)})",
+            "Turn on Modding Toolkit in Edit > Preferences > Add-ons, then check again")
+    elif len(chains) > 5 and len({round(c.obj.mhw_ctc_chain.Gravity[1], 3) for c in chains}) == 1:
         add(FIX, "All chains still have the same settings", "Press Set Cloth and Hair Physics")
     else:
         add(GOOD, f"{len(chains)} cloth and hair chains have their settings")
@@ -240,6 +244,10 @@ def check_physics(scene, add):
     if bangs and not balls:
         add(FIX, "Nothing keeps the bangs out of the face", "Press Add Head Ball")
     for ball in balls:
+        if not hasattr(ball, "mhw_ccl_collision"):
+            add(FIX, f"Collision settings cannot be checked on {ball.name}: MHW Model Editor is not enabled",
+                "Turn on MHW Model Editor in Edit > Preferences > Add-ons, then check again")
+            continue
         settings = ball.mhw_ccl_collision
         if any(abs(a - b) > 0.01 for a, b in zip(settings.StartColOffset, 100 * settings.EndColOffset)):
             add(FIX, "The head ball would be exported with a wrong end point", "Press Add Head Ball again")

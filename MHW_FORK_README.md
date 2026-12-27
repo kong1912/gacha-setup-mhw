@@ -2,7 +2,7 @@
 
 This fork of [PaoloESAN/gacha-setup](https://github.com/PaoloESAN/gacha-setup) (based on its commit `f2efa80`, v3.9.5) adds a switch called **MHW: Iceborne Mode**. It prepares a game character in Blender so it can be turned into a Monster Hunter World: Iceborne armor mod (`.mod3`). With the switch off, the add-on works exactly like the original.
 
-**Status:** looked at in Blender 5.3.1 with 12 characters from 10 games. Two finished characters play in game: Sparxie (Honkai: Star Rail) and Chisa (Wuthering Waves, made with the buttons below). The other games have not been seen in game.
+**Status:** looked at in Blender 5.3.1 with 12 characters from 10 games. Three characters have been tested in game: Sparxie (Honkai: Star Rail), Chisa (Wuthering Waves, made with the buttons below), and Anna (Wuthering Waves, also made with the buttons). Anna's look and the rest of her movement passed; her long back-hair physics still needs tuning. The other games have not been seen in game.
 
 Marks used below: `[measured]` = checked in files or Blender renders, `[untested]` = not checked in game.
 
@@ -97,7 +97,7 @@ bpy.ops.mhw_gacha.run_zzz_mhw_prep(
 
 `run_zzz_mhw_prep` works for every game. It kept its old name so that existing scripts still run. The same lines work without a window through `blender -b --python your_script.py`.
 
-In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel`, `.fbx`, `.zip` or `.7z`). You can also import a model first and then press it. Without the material files the add-on has to guess from names, so check the result more carefully.
+In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel`, `.fbx`, `.zip` or `.7z`). You can also import a model first and then press it. Without the material files the add-on has to guess from names, so check the result more carefully. If **MHW Textures Output Dir** is empty, the textures go to `<source folder>/mhw_textures`.
 
 **Single steps** (also buttons in the panel):
 
@@ -113,7 +113,7 @@ In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel
 | `mhw_gacha.set_up_eyes` | **Make Eyes Look Around**: splits the irises from the whites and lets them follow 20% of the game's eye bones. Use it after the face is on the helm skeleton with facial bones |
 | `mhw_gacha.set_physics` | **Set Cloth and Hair Physics**: gives every CTC chain the settings of what it is (bangs, side hair, back hair, hair ribbon, chest, skirt, coat, sleeve, collar, tie, strap). With chains selected it changes only those; **Set Selected Chains As** picks the kind by hand |
 | `mhw_gacha.add_head_ball` | **Add Head Ball**: adds (or updates) the collision ball on `MhBone_004` that keeps the bangs out of the face, sized to the bangs |
-| `mhw_gacha.check_my_mod` | **Check My Mod**: run it before exporting. Lists the mistakes that broke earlier ports (points without a bone, shiny materials, outlines drawn from both sides, parts without a game material, face shapes left on, bangs without a head ball, untouched physics) and how to fix each one. Changes nothing |
+| `mhw_gacha.check_my_mod` | **Check My Mod**: run it before exporting. Lists the mistakes that broke earlier ports (points without a bone, shiny materials, outlines drawn from both sides, parts without a game material, face shapes left on, a bent skeleton pose, leftover chain marks on hunter bones, bangs without a head ball, untouched physics, missing collision files) and how to fix each one. Changes nothing. If Modding Toolkit or MHW Model Editor is turned off it now says so instead of crashing |
 | `mhw_gacha.add_bone_templates` | Adds the bone templates for Wuthering Waves, Genshin Impact and Honkai: Star Rail (also fits Nexus Anima) to Modding Toolkit and picks the one whose names the active skeleton uses. When clothes hang below the feet it puts the soles on the floor and tells you which option to untick in One-Click Convert |
 
 **After any weight change** (hunter skeleton, face bones, cloth chains) run **Sync Outline + Lining Weights**. Otherwise the outlines and linings slide through the cloth. If you will rig the face later, you can also turn on **Defer Face Outline** and build that outline at the end.
@@ -158,7 +158,8 @@ Pure Blender (`bpy` + `bmesh` + `numpy`) — **zero external `pip` / `PIL` depen
 - **`mhw_face_shapes.py`** — `mhw_gacha.make_face_shapes`: mixes the 17 plugin shapes from the Wuthering Waves ones. Boosts are measured per character, so a mouth that already opens wide is not stretched further.
 - **`mhw_eyes.py`** — `mhw_gacha.set_up_eyes`: finds the round irises by shape, moves the whites back as far as the turning irises need (never the irises forward: they would be drawn over the eyelids), and weights them to `MhBone_315` / `MhBone_328`.
 - **`mhw_physics.py`** — the two physics operators above. Works on the chains Modding Toolkit and MHW Model Editor made; the numbers per kind are in `KINDS` and come from one Wuthering Waves character tested in game.
-- **`mhw_check.py`** — `mhw_gacha.check_my_mod`. `check_scene(scene)` returns `(level, what, how)` lines. It reads only the scene, not exported files, and cannot judge how far a blink closes.
+- **`mhw_bone_templates.py`** — `mhw_gacha.add_bone_templates`: copies the Genshin Impact, Honkai: Star Rail and Wuthering Waves bone templates into Modding Toolkit's preset folder, picks the one that matches the active skeleton, and lifts clothes that hang below the feet.
+- **`mhw_check.py`** — `mhw_gacha.check_my_mod`. `check_scene(scene)` returns `(level, what, how)` lines. It reads only the scene, not exported files, and cannot judge how far a blink closes. It checks the skeleton (weights on hunter bones, bone and vertex limits, head height, bent pose, leftover chain marks), materials and MRL3 entries, face shapes and eye weights, physics chains, collisions and the head ball.
 - **`mhw_textures.py`** — Converts only materials that are still used:
   - Colour picture → `*_BML.png`. Opaque materials get alpha `255`; alpha-clipped ones (lace) are cut at the game's own cutoff (`*_Cut_BML`); blended ones keep their alpha (`*_Soft_BML`, `*_Eye_BML`). Black tights are brightened only on the leg pieces themselves (material with a socks matcap, weighted to the legs, near-black), with one straight curve. Optional MMD atlas override as before.
   - Normal map → `*_NM.png`, green-up like vanilla MHW `[measured: 41 of 42 vanilla maps]`. Unity games are green-up already and stay as they are; the Unreal games (Wuthering Waves, Neverness to Everness, Silver Palace) are green-down and get flipped `[measured]`. Punishing: Gray Raven keeps X in the alpha channel; that is recognised and unpacked. Blue is zeroed (`BC5_UNORM` stores only R and G).
@@ -166,14 +167,20 @@ Pure Blender (`bpy` + `bmesh` + `numpy`) — **zero external `pip` / `PIL` depen
   - `MHW_Outline_BML/RMT` and `MHW_Cloth_InnerLining_BML/RMT` for the parts this add-on builds.
   - Writes `texconv_manifest.json` with exact `TexConv` flags, plus `bake_kythera_diffuse_albedo`.
 - **`mhw_audit.py`** — Checks before export. `FAIL` = something is wrong, `WARN` = look at it, `TODO` = normal at this stage, a later build step does it (hunter bone names, one material per mesh, face shapes to bones). Also reports vertices without any bone, vertices tied to the root bone, and outlines or linings that no longer match their mesh.
-- **`mhw_pipeline.py` & `mhw_ui.py`** — Registers the **MHW: Iceborne Pipeline** sidebar panel (`MHW_PT_IcebornePipeline`) and 7 operators:
-  - `bpy.ops.mhw_gacha.run_zzz_mhw_prep`
+- **`mhw_pipeline.py` & `mhw_ui.py`** — Registers the **MHW: Iceborne Pipeline** sidebar panel (`MHW_PT_IcebornePipeline`) and the 13 operators across the MHW package:
+  - `bpy.ops.mhw_gacha.run_zzz_mhw_prep` *(Run MHW Prep; textures default to `<source>/mhw_textures`)*
   - `bpy.ops.mhw_gacha.delete_eyeshadow_strips`
   - `bpy.ops.mhw_gacha.self_line_cloth`
   - `bpy.ops.mhw_gacha.generate_outlines`
   - `bpy.ops.mhw_gacha.sync_face_outline_weights` *(copies weights to **every** outline and lining; run it after any weight change: face bones, retarget, cloth chains)*
   - `bpy.ops.mhw_gacha.convert_textures`
   - `bpy.ops.mhw_gacha.audit_readiness`
+  - `bpy.ops.mhw_gacha.make_face_shapes` *(Wuthering Waves only)*
+  - `bpy.ops.mhw_gacha.set_up_eyes` *(Make Eyes Look Around)*
+  - `bpy.ops.mhw_gacha.set_physics` *(Set Cloth and Hair Physics / Set Selected Chains As)*
+  - `bpy.ops.mhw_gacha.add_head_ball` *(Add Head Ball)*
+  - `bpy.ops.mhw_gacha.check_my_mod` *(Check My Mod)*
+  - `bpy.ops.mhw_gacha.add_bone_templates` *(Add Bone Templates to Modding Toolkit)*
 
 ---
 

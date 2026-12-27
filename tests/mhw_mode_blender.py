@@ -536,5 +536,40 @@ messages.clear()
 bpy.data.collections["f_arm.ctc"].name, bpy.data.collections["f_body.ctc"].name = "f_mesh.ctc", "f_mesh.ctc.001"
 mhw_check._check_collision_files(lambda *line: messages.append(line))
 assert [what for _, what, _ in messages] == ["No body collisions in f_mesh.ctc.001"], messages
+# Check My Mod must not crash when Modding Toolkit / MHW Model Editor properties are missing
+fake_chains = [mhw_physics.Chain(bpy.data.objects.new(f"fake_chain_{i}", None), hunter,
+                                 ["MhBone_300"], [], 4, np.zeros((1, 3)), Counter()) for i in range(6)]
+mhw_check.find_chains, saved_find_chains = (lambda scene: fake_chains), mhw_check.find_chains
+messages.clear()
+mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
+assert any("Modding Toolkit" in what and "Turn on Modding Toolkit" in how for _, what, how in messages), messages
+no_ccl = bpy.data.objects.new("head_ball_without_settings", None)
+no_ccl["~TYPE"] = "MHW_CCL_SPHERE"
+no_ccl.constraints.new("COPY_LOCATION").subtarget = "MhBone_004"
+bpy.context.scene.collection.objects.link(no_ccl)
+mhw_check.find_chains = lambda scene: [fake_chains[0]]
+messages.clear()
+mhw_check.check_physics(bpy.context.scene, lambda *line: messages.append(line))
+assert any("MHW Model Editor" in what for _, what, _ in messages), messages
+bpy.data.objects.remove(no_ccl, do_unlink=True)
+mhw_check.find_chains = saved_find_chains
+
+# MHW mode saves the previous Disable Rigging value and restores it when turned off
+rigger = bpy.context.scene.character_rigger_props
+props = bpy.context.scene.mhw_mode_props
+rigger.disable_rigging = False
+props.enable_mhw_mode = False
+props.enable_mhw_mode = True
+assert rigger.disable_rigging is True
+props.enable_mhw_mode = False
+assert rigger.disable_rigging is False
+
 assert bpy.ops.mhw_gacha.check_my_mod() == {"FINISHED"}
+
+# Run MHW Prep writes textures to <source>/mhw_textures when no output folder is given
+default_summary = work / "sum_default.json"
+assert bpy.ops.mhw_gacha.run_zzz_mhw_prep(source_dir=str(work), report_output_path=str(default_summary)) == {"FINISHED"}
+default_report = json.loads(default_summary.read_text())
+assert default_report["textures"].get("texture_count", 0) > 0, default_report.get("textures")
+assert (work / "mhw_textures" / "texconv_manifest.json").is_file()
 print("PASS mhw_mode")

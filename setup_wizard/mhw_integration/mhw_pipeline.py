@@ -147,8 +147,8 @@ class MHW_OT_ConvertTextures(Operator):
     def execute(self, context):
         try:
             from setup_wizard.mhw_integration import mhw_textures
-        except ImportError:
-            self.report({"WARNING"}, "mhw_textures module not yet integrated.")
+        except ImportError as exc:
+            self.report({"ERROR"}, f"Could not load the MHW textures module: {exc}")
             return {"CANCELLED"}
 
         props = _get_props(context)
@@ -186,8 +186,8 @@ class MHW_OT_AuditReadiness(Operator):
     def execute(self, context):
         try:
             from setup_wizard.mhw_integration import mhw_audit
-        except ImportError:
-            self.report({"WARNING"}, "mhw_audit module not yet integrated.")
+        except ImportError as exc:
+            self.report({"ERROR"}, f"Could not load the MHW audit module: {exc}")
             return {"CANCELLED"}
 
         report = mhw_audit.audit_mhw_readiness()
@@ -345,6 +345,8 @@ class MHW_OT_RunZZZMHWPrep(Operator):
 
         # 8. Convert MHW textures (when mhw_textures is present & source_dir exists)
         odir = self.output_textures_dir or (props.output_textures_dir if props else "")
+        if not odir and sdir:
+            odir = os.path.join(sdir, "mhw_textures")
         mmd_override = self.mmd_atlas_override_path or (props.mmd_atlas_override_path if props else "")
         if sdir and os.path.isdir(sdir) and odir:
             try:
@@ -356,16 +358,19 @@ class MHW_OT_RunZZZMHWPrep(Operator):
                     meshes=[o for o in context.scene.objects if o.type == "MESH"],
                     mmd_atlas_override_path=mmd_override or None,
                 )
-            except ImportError:
-                summary["textures"] = {"skipped": "mhw_textures module not integrated yet"}
+                summary["textures"]["output_dir"] = os.path.abspath(odir)
+            except ImportError as exc:
+                summary["textures"] = {"skipped": f"could not load the MHW textures module: {exc}"}
+        else:
+            summary["textures"] = {"skipped": "no source directory with material files"}
 
         # 9. Run MHW Readiness Audit (when mhw_audit is present)
         try:
             from setup_wizard.mhw_integration import mhw_audit
             all_active_meshes = [o for o in context.scene.objects if o.type == "MESH"]
             summary["audit"] = mhw_audit.audit_mhw_readiness(armature=armature, meshes=all_active_meshes)
-        except ImportError:
-            summary["audit"] = {"skipped": "mhw_audit module not integrated yet"}
+        except ImportError as exc:
+            summary["audit"] = {"skipped": f"could not load the MHW audit module: {exc}"}
 
         context.scene["mhw_prep_summary_json"] = json.dumps(summary, default=str)
         if self.report_output_path:
