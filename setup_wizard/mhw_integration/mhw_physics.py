@@ -291,7 +291,11 @@ def guess_kind(chain, chains):
     if chain.anchor in LEG_BONES:
         return "STRAP"
     if chain.anchor in HIP_BONES or chain.anchor == 2 and start[2] < WAIST_HEIGHT:
-        return "SKIRT" if abs(start[0]) < 2.0 or _has_mirror(chain, chains) else "STRAP"
+        # Hip-attached things that hang 15 cm or more are skirt/coat panels, not belts/straps.
+        # (On Ashley the long split skirt panels were falling through to STRAP because the left/right
+        # panels are not exact mirror at the same anchor.)
+        drop = start[2] - end[2]
+        return "SKIRT" if drop > 15.0 or abs(start[0]) < 2.0 or _has_mirror(chain, chains) else "STRAP"
     if way[1] < -5.0 and abs(way[1]) > 2.0 * abs(way[2]):
         return "CHEST"
     if end[2] < 0.0:
