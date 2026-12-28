@@ -351,6 +351,119 @@ def clear_physics_tags(scene):
     return removed
 
 
+def _segment_distance(p, a, b):
+    v = b - a
+    l2 = float(v @ v)
+    t = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, float((p - a) @ v) / l2))
+    return float(np.linalg.norm(p - (a + t * v)))
+
+
+def clamp_rest_collisions(scene, clearance_cm=0.5, min_radius_cm=1.0):
+    """Shrink or remove CCL shapes that touch chain joints at rest (same-piece only).
+
+    The default full-body CCL capsules are too fat for close-fitting hair/skirts: a rest
+    penetration makes the solver push hair out into spikes and makes cloth feel stiff. Returns a
+    report dict with how many shapes were shrunk/removed and the worst penetration before.
+    """
+    import bpy
+    bpy.context.view_layer.update()
+    report = {"shrunk": [], "removed": [], "worst_before_cm": 0.0}
+    for col in bpy.data.collections:
+        if not (col.name.endswith(".ctc") or col.get("~TYPE") == "MHW_CTC_COLLECTION"):
+            continue
+        objs = list(col.all_objects)
+        chains = [o for o in objs if o.get("~TYPE") == "MHW_CTC_CHAIN"]
+        if not chains:
+            continue
+        joints = []
+        arm = None
+        for ch in chains:
+            nodes = [x for x in ch.children_recursive if x.get("~TYPE") == "MHW_CTC_NODE"]
+            pts = []
+            for n in nodes:
+                con = next((c for c in n.constraints if getattr(c, "target", None) and getattr(c, "subtarget", "")), None)
+                if not con:
+                    continue
+                arm = con.target
+                bone = arm.data.bones.get(con.subtarget)
+                if not bone:
+                    continue
+                pos = np.array(arm.matrix_world @ bone.head_local) * 100.0
+                rad = float(n.mhw_ctc_node.BoneColRadius) if hasattr(n, "mhw_ctc_node") else 1.0
+                pts.append((pos, rad))
+            joints.extend(pts[1:])  # root joint stays rigid, movable joints collide
+        if not joints or arm is None:
+            continue
+        collapse = []
+        seen = set()
+        for o in objs:
+            if o.name in seen:
+                continue
+            seen.add(o.name)
+            t = o.get("~TYPE")
+            if t == "MHW_CCL_SPHERE":
+                con = next((c for c in o.constraints if getattr(c, "target", None)), None)
+                if con is None or con.target != arm:
+                    continue
+                cen = np.array(o.matrix_world.translation) * 100.0
+                rad = float(o.mhw_ccl_collision.ColRadius)
+                allowed = min(float(np.linalg.norm(p - cen)) - nr - clearance_cm for p, nr in joints)
+                if allowed < rad:
+                    report["worst_before_cm"] = min(report["worst_before_cm"], allowed - rad)
+                    if allowed >= min_radius_cm:
+                        o.mhw_ccl_collision.ColRadius = max(min_radius_cm, round(allowed - 0.02, 2))
+                        report["shrunk"].append((col.name, o.name, round(rad, 2), round(o.mhw_ccl_collision.ColRadius, 2)))
+                    else:
+                        collapse.append(o)
+            elif t == "MHW_CCL_CAPSULE":
+                kids = list(o.children)
+                st = next((x for x in kids if x.get("~TYPE") == "MHW_CCL_CAPSULE_START"), None)
+                en = next((x for x in kids if x.get("~TYPE") == "MHW_CCL_CAPSULE_END"), None)
+                if st is None or en is None:
+                    continue
+                p0 = np.array(st.matrix_world.translation) * 100.0
+                p1 = np.array(en.matrix_world.translation) * 100.0
+                rad = float(o.mhw_ccl_collision.ColRadius)
+                allowed = min(_segment_distance(p, p0, p1) - nr - clearance_cm for p, nr in joints)
+                if allowed < rad:
+                    report["worst_before_cm"] = min(report["worst_before_cm"], allowed - rad)
+                    if allowed >= min_radius_cm:
+                        o.mhw_ccl_collision.ColRadius = max(min_radius_cm, round(allowed - 0.02, 2))
+                        report["shrunk"].append((col.name, o.name, round(rad, 2), round(o.mhw_ccl_collision.ColRadius, 2)))
+                    else:
+                        collapse.append((o, st, en))
+        for item in collapse:
+            if isinstance(item, tuple):
+                root, st, en = item
+                report["removed"].append((col.name, root.name))
+                for x in (en, st, root):
+                    try:
+                        bpy.data.objects.remove(x, do_unlink=True)
+                    except Exception:
+                        pass
+            else:
+                report["removed"].append((col.name, item.name))
+                try:
+                    bpy.data.objects.remove(item, do_unlink=True)
+                except Exception:
+                    pass
+    bpy.context.view_layer.update()
+    return report
+
+
+class MHW_OT_ClampCollisions(Operator):
+    """Shrink or remove collision shapes that intersect cloth/hair joints at rest"""
+    bl_idname = "mhw_gacha.clamp_collisions"
+    bl_label = "Fix Rest Collisions"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        rep = clamp_rest_collisions(context.scene)
+        self.report({"INFO"}, f"Rest collisions: {len(rep['shrunk'])} shrunk, {len(rep['removed'])} removed "
+                              f"(worst {rep['worst_before_cm']:.2f} cm).")
+        return {"FINISHED"}
+
+
 class MHW_OT_SetPhysics(Operator):
     """Give every cloth and hair chain the settings of its material. With chains selected, change only those"""
     bl_idname = "mhw_gacha.set_physics"
@@ -479,7 +592,7 @@ class MHW_OT_AddHeadBall(Operator):
         return next((o for o in set(bpy.data.objects) - before if o.get("~TYPE") == "MHW_CCL_SPHERE"), None)
 
 
-_CLASSES = (MHW_OT_SetPhysics, MHW_OT_AddHeadBall, MHW_OT_TagPhysicsFromSource)
+_CLASSES = (MHW_OT_SetPhysics, MHW_OT_AddHeadBall, MHW_OT_TagPhysicsFromSource, MHW_OT_ClampCollisions)
 
 
 def register_physics():
