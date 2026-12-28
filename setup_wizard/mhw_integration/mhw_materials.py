@@ -363,6 +363,9 @@ def load_material_metadata(source_dir: str) -> Dict[str, Dict[str, Any]]:
             },
             "base_color": next((facts["colors"][k] for k in ("_Color", "_BaseColor", "_MainColor", "BaseColor", "Color")
                                 if facts["colors"].get(k)), None),
+            # Raw shader parameters (Unreal colors are RGBA floats, scalars are floats) for SH-baking steps.
+            "colors": facts.get("colors") or {},
+            "scalars": facts.get("floats") or {},
             "floats": {"_Cull": float(cull), "_Cutoff": facts["cutoff"],
                        "_SrcBlend": floats.get("_SrcBlend", 1.0), "_DstBlend": floats.get("_DstBlend", 0.0),
                        "_AlphaClip": float(clip)},

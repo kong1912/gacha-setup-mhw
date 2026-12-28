@@ -152,6 +152,24 @@ class MHWModeProperties(PropertyGroup):
         subtype="FILE_PATH",
     )
 
+    bake_sp_embers: BoolProperty(
+        name="Bake Silver Palace Embers (Fire)",
+        description=(
+            "Bake source Emissive Fire Mask + Fire Color 1/2/3 + Fire Strength + one frame of T_Lava_Noise "
+            "into a separate static *_EMI glow texture for Silver Palace Body/Hat/Skin materials"
+        ),
+        default=True,
+    )
+
+    bake_toon_look: BoolProperty(
+        name="Bake Toon Look (Hair Highlights, Warm Ink)",
+        description=(
+            "Paint static Kajiya hair highlight bands into hair BML from the source masks/colours and tint "
+            "MHW outline ink with PowerOutlineColor (Silver Palace)"
+        ),
+        default=True,
+    )
+
     output_textures_dir: StringProperty(
         name="MHW Textures Output Dir",
         description=(
