@@ -92,24 +92,18 @@ _SOURCE_HAIR_COLLS = {"hair", "bangs", "fringe"}
 
 
 def source_kind_for_bone(name: str, collection_names=()):
-    """Guess one MHW physics kind for a source game bone name / source bone collection."""
+    """Guess an MHW physics kind when the source bone name says what it is.
+
+    Only explicit keywords are tagged; generic hair/cloth collection members (e.g. ``dyn_hair1_01_f``
+    which is a front bang) are left to ``guess_kind`` which uses position and material. Tagging every
+    hair bone as BACK_HAIR made the head ball fail because no chain stayed BANGS.
+    """
     low = (name or "").lower()
     if low.startswith("mhbone_"):
-        return None
-    colls = {str(c).lower() for c in (collection_names or ())}
-    in_hair = any(any(h in c for h in _SOURCE_HAIR_COLLS) for c in colls) or bool(_SOURCE_HAIR_RE.search(low))
-    in_cloth = any(any(k in c for k in _SOURCE_CLOTH_COLLS) for c in colls)
-    if not (in_hair or in_cloth or any(rx.search(low) for _, rx in _SOURCE_KIND_RULES)):
         return None
     for kind, rx in _SOURCE_KIND_RULES:
         if rx.search(low):
             return kind
-    if in_hair:
-        if re.search(r"(?:side|front|face|lock|ahoge)", low):
-            return "SIDE_HAIR"
-        return "BACK_HAIR"
-    if in_cloth:
-        return "SKIRT" if "skirt" in low or "dress" in low else "COAT"
     return None
 
 
