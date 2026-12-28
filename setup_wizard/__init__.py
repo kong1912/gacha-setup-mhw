@@ -3,7 +3,7 @@ import os
 bl_info = {
     "name": "Gacha Setup (MHW: Iceborne Fork)",
     "author": "Mken, OctavoPE, Enthralpy, Zutomi (MHW Fork)",
-    "version": (3, 9, 5),
+    "version": (3, 9, 6),
     "blender": (4, 1, 0),
     "location": "3D View > Sidebar > Gacha Setup",
     "description": "Gacha character setup for Blender 4.1+ with toggleable MHW: Iceborne (.mod3) workflow mode",
@@ -61,6 +61,10 @@ else:
     )
     from setup_wizard.ui.sp_character_settings import (
         SP_OT_ResetCharacterSettings,
+        SP_OT_TimePreset,
+        SP_OT_UpdateShadows,
+        SP_OT_AddBlush,
+        SP_OT_UpdateEyes,
         SP_PT_CharacterSettings,
         register as register_sp_properties,
         unregister as unregister_sp_properties,
@@ -538,6 +542,10 @@ else:
         SP_PT_Basic_Setup_Wizard_UI_Layout,
         SP_PT_Advanced_Setup_Wizard_UI_Layout,
         SP_OT_ResetCharacterSettings,
+        SP_OT_TimePreset,
+        SP_OT_UpdateShadows,
+        SP_OT_AddBlush,
+        SP_OT_UpdateEyes,
         SP_PT_CharacterSettings,
     ]
 
