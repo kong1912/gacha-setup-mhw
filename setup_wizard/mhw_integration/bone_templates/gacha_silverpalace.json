@@ -1,0 +1,896 @@
+{
+  "preset_info": {
+    "name": "Silver Palace",
+    "type": "X_PRESET",
+    "version": "1.0",
+    "description": "Silver Palace character bones (pelvis, spine_01, lowerarm_r...). Helper twist/limb/face bones mapped as aux; props excluded. Made for gacha-setup-mhw from Cordelia, Ashley and Red Rose.",
+    "category": "Gacha games"
+  },
+  "exclude": [
+    "1",
+    "10",
+    "11",
+    "12",
+    "12_0",
+    "13",
+    "13_0",
+    "14",
+    "15",
+    "16",
+    "17",
+    "18",
+    "19",
+    "2",
+    "3",
+    "3_0",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "Audio_Socket",
+    "Ex_Monster",
+    "Sword_01",
+    "Sword_02",
+    "Sword_03",
+    "Sword_04",
+    "Sword_05",
+    "Sword_06",
+    "Swordchain_01_skin_00",
+    "Swordchain_02_skin_00",
+    "Swordchain_02_skin_a",
+    "Swordchain_02_skin_c",
+    "Swordchain_03_skin_00",
+    "Swordchain_04_skin_00",
+    "Swordchain_05_skin_00",
+    "Swordchain_06_skin_00",
+    "VFX_FireSub_Down_01",
+    "VFX_FireSub_Down_01_2",
+    "VFX_FireSub_Down_02",
+    "VFX_FireSub_Down_02_2",
+    "VFX_FireSub_Down_03",
+    "VFX_FireSub_Down_04",
+    "VFX_FireSub_Down_04_2",
+    "VFX_FireSub_Down_04_3",
+    "VFX_FireSub_Down_05",
+    "VFX_FireSub_Down_05_2",
+    "VFX_FireSub_Down_06",
+    "VFX_FireSub_Down_07",
+    "VFX_FireSub_Down_07_2",
+    "VFX_FireSub_Down_08",
+    "VFX_FireSub_Down_08_2",
+    "VFX_FireSub_Top_01",
+    "VFX_FireSub_Top_02",
+    "VFX_FireSub_Top_03",
+    "VFX_FireSub_Top_04",
+    "VFX_FireSub_Top_05",
+    "VFX_SmallFire_01",
+    "VFX_SmallFire_02",
+    "VFX_SmallFire_03",
+    "VFX_SmallFire_04",
+    "VFX_SmallFire_05",
+    "VFX_SmallFire_06",
+    "VFX_Trail_01",
+    "VFX_Trail_02",
+    "VFX_Trail_03",
+    "VFX_Trail_04",
+    "VFX_Trail_05",
+    "VFX_Trail_06",
+    "VFX_Trail_07",
+    "VFX_Trail_08",
+    "VFX_Trail_09",
+    "Wp_Chest",
+    "Wp_Hand_L",
+    "Wp_Hand_R",
+    "Wp_Hanger_01",
+    "absorber_01",
+    "absorber_02",
+    "absorber_03",
+    "ankle_bck_l",
+    "ankle_bck_r",
+    "ankle_correctiveRoot_l",
+    "ankle_correctiveRoot_r",
+    "ankle_fwd_l",
+    "ankle_fwd_r",
+    "bottom_rod",
+    "cable_l",
+    "cable_r",
+    "chestup_2_l",
+    "chestup_2_r",
+    "cirrus04_main01",
+    "cirrus04_vine01_01",
+    "cirrus04_vine01_02",
+    "cirrus04_vine01_03",
+    "cirrus04_vine01_04",
+    "cirrus04_vine01_05",
+    "cirrus04_vine01_06",
+    "cirrus04_vine01_07",
+    "cirrus04_vine01_08",
+    "cirrus04_vine01_09",
+    "cirrus04_vine01_10",
+    "cirrus04_vine01_11",
+    "cirrus04_vine01_12",
+    "cirrus04_vine01_13",
+    "cirrus04_vine01_14",
+    "cirrus04_vine01_15",
+    "cirrus04_vine01_16",
+    "cirrus04_vine01_17",
+    "cirrus04_vine01_18",
+    "cirrus04_vine01_19",
+    "cirrus04_vine01_20",
+    "cirrus04_vine01_21",
+    "cirrus04_vine01_22",
+    "cirrus04_vine01_23",
+    "cirrus04_vine01_24_end",
+    "cirrus04_vine02_01",
+    "cirrus04_vine02_02",
+    "cirrus04_vine02_03",
+    "cirrus04_vine02_04",
+    "cirrus04_vine02_05",
+    "cirrus04_vine02_06",
+    "cirrus04_vine02_07",
+    "cirrus04_vine02_08",
+    "cirrus04_vine02_09",
+    "cirrus04_vine02_10",
+    "cirrus04_vine02_11",
+    "cirrus04_vine02_12",
+    "cirrus04_vine02_13",
+    "cirrus04_vine02_14",
+    "cirrus04_vine02_15",
+    "cirrus04_vine02_16",
+    "cirrus04_vine02_17",
+    "cirrus04_vine02_18",
+    "cirrus04_vine02_19",
+    "cirrus04_vine02_20",
+    "cirrus04_vine02_21",
+    "cirrus04_vine02_22",
+    "cirrus04_vine02_23",
+    "cirrus04_vine02_24_end",
+    "cirrus04_wp_grip",
+    "cirrus05_main01",
+    "cirrus05_vine_01",
+    "cirrus05_vine_02",
+    "cirrus05_vine_03",
+    "cirrus05_vine_04",
+    "cirrus05_vine_05",
+    "cirrus05_vine_06",
+    "cirrus05_vine_07",
+    "cirrus05_vine_08",
+    "cirrus05_vine_09",
+    "cirrus05_vine_10",
+    "cirrus05_vine_11",
+    "cirrus05_vine_12",
+    "cirrus05_vine_13",
+    "cirrus05_vine_14",
+    "cirrus05_vine_15",
+    "cirrus05_vine_16_end",
+    "cirrus05_wp_grip",
+    "cuff_bck_03_l_end",
+    "cuff_bck_03_r_end",
+    "cuff_dw_02_l_end",
+    "cuff_dw_02_r_end",
+    "cuff_fwd_02_l_end",
+    "cuff_fwd_02_r_end",
+    "cuff_up_03_l_end",
+    "cuff_up_03_r_end",
+    "drv_wheel01_l",
+    "drv_wheel01_m",
+    "drv_wheel01_r",
+    "drv_wheel02_l",
+    "drv_wheel02_r",
+    "dyn_backribbon_07_l_end",
+    "dyn_backribbon_07_r_end",
+    "dyn_bowknot_03_l_end",
+    "dyn_bowknot_03_r_end",
+    "dyn_chest_bowknot_03_l_end",
+    "dyn_chest_bowknot_03_r_end",
+    "dyn_chest_ribbon_03_l_end",
+    "dyn_chest_ribbon_03_r_end",
+    "dyn_hair_back_08_l_end",
+    "dyn_hair_back_08_r_end",
+    "dyn_hair_front_a_03_m_end",
+    "dyn_hair_front_b_03_m_end",
+    "dyn_hair_front_c_05_l_end",
+    "dyn_hair_front_c_05_r_end",
+    "dyn_hair_front_d_04_r_end",
+    "dyn_hair_front_d_05_l_end",
+    "dyn_hair_main",
+    "dyn_hair_ribbon_add_03_l_end",
+    "dyn_hair_ribbon_add_03_r_end",
+    "dyn_hair_ribbon_in_dn_l_end",
+    "dyn_hair_ribbon_in_dn_r_end",
+    "dyn_hair_ribbon_in_up_l_end",
+    "dyn_hair_ribbon_in_up_r_end",
+    "dyn_hair_ribbon_out_dn_l_end",
+    "dyn_hair_ribbon_out_dn_r_end",
+    "dyn_hair_ribbon_out_up_l_end",
+    "dyn_hair_ribbon_out_up_r_end",
+    "dyn_rabbit_01_l_end",
+    "dyn_rabbitears_03_l_end",
+    "dyn_rabbitears_03_r_end",
+    "dyn_skirt_middle_a_03_end",
+    "dyn_skirt_middle_b_05_end",
+    "dyn_skirt_middle_c_05_end",
+    "dyn_skirt_middle_d_04_end",
+    "dyn_skirt_middle_e_04_end",
+    "dyn_skirt_middle_f_03_end",
+    "dyn_skirt_ribbon_a_04_end",
+    "dyn_skirt_ribbon_b_04_end",
+    "dyn_skirtbackside_05_l_end",
+    "dyn_skirtbackside_05_r_end",
+    "dyn_skirtfront_05_l_end",
+    "dyn_skirtfront_05_m_end",
+    "dyn_skirtfront_05_r_end",
+    "dyn_skirtfrontside_05_l_end",
+    "dyn_skirtfrontside_05_r_end",
+    "dyn_skirtside_05_l_end",
+    "dyn_skirtside_05_r_end",
+    "grip01",
+    "grip01_add",
+    "grip02",
+    "grip_rope_01",
+    "grip_rope_02",
+    "grip_rope_03",
+    "grip_rope_04",
+    "grip_rope_05",
+    "grip_rope_06",
+    "grip_rope_07",
+    "grip_rope_08",
+    "grip_rope_09",
+    "hair_main",
+    "ik_foot_l",
+    "ik_foot_r",
+    "ik_hand_gun",
+    "ik_hand_l",
+    "ik_hand_r",
+    "index_03_l_end",
+    "index_03_r_end",
+    "main01",
+    "maskhead",
+    "middle_03_l_end",
+    "middle_03_r_end",
+    "pedal01_l",
+    "pedal01_r",
+    "pedal02_l",
+    "pedal02_r",
+    "pinky_03_l_end",
+    "pinky_03_r_end",
+    "rabbit_finger01_l_end",
+    "rabbit_finger01_r_end",
+    "rabbit_finger02_l_end",
+    "rabbit_finger02_r_end",
+    "rabbit_finger03_l_end",
+    "rabbit_finger03_r_end",
+    "rabbit_leg_l",
+    "rabbit_leg_l_end",
+    "rabbit_main",
+    "rabbit_reg_r",
+    "rabbit_reg_r_end",
+    "rabbit_tail",
+    "rabbit_tail_end",
+    "ring_03_l_end",
+    "ring_03_r_end",
+    "root",
+    "seat",
+    "skirt_main",
+    "soc_VFX_hand_l",
+    "soc_aimpoint",
+    "soc_attrackline_end",
+    "soc_chain",
+    "soc_chain_anim",
+    "soc_chain_hanger",
+    "soc_charge_effect",
+    "soc_chest_effect",
+    "soc_ex_monster",
+    "soc_flyer",
+    "soc_fx_Lfoothit_01",
+    "soc_fx_Rfoothit_01",
+    "soc_fx_armfire",
+    "soc_fx_calf_twist_01_l",
+    "soc_fx_calf_twist_01_r",
+    "soc_fx_pelvis",
+    "soc_fx_reactor",
+    "soc_fx_reactor2",
+    "soc_fx_skirt_02",
+    "soc_fx_skirt_03",
+    "soc_fx_skirt_04",
+    "soc_fx_skirt_09",
+    "soc_fx_skirt_10",
+    "soc_fx_skirt_11",
+    "soc_fx_spine",
+    "soc_fx_stepcounter",
+    "soc_hat_head",
+    "soc_head_effect",
+    "soc_holdinghand",
+    "soc_hook_point",
+    "soc_horseAttack",
+    "soc_jellyfish",
+    "soc_lookat",
+    "soc_shield_effect",
+    "soc_thigh_l_effect",
+    "soc_thigh_r",
+    "soc_thigh_r_effect",
+    "soc_wp_chest",
+    "soc_wp_hand_l",
+    "soc_wp_hand_r",
+    "sword0_01",
+    "sword0_02",
+    "sword0_03",
+    "sword0_04",
+    "sword0_05",
+    "sword0_06",
+    "sword0_07",
+    "sword0_08",
+    "sword0_09",
+    "sword0_10",
+    "sword0_11",
+    "sword0_12",
+    "sword0_13",
+    "sword0_14",
+    "sword0_15",
+    "sword0_16",
+    "sword0_17",
+    "sword0_17_aid",
+    "sword1_01",
+    "sword1_02",
+    "sword1_03",
+    "sword1_04",
+    "sword1_05",
+    "sword1_06",
+    "sword1_07",
+    "sword1_08",
+    "sword1_09",
+    "sword1_10",
+    "sword1_11",
+    "sword1_12",
+    "sword1_13",
+    "sword1_14",
+    "sword1_15",
+    "sword1_16",
+    "sword1_17",
+    "sword1_17_aid",
+    "sword2_01",
+    "sword2_02",
+    "sword2_03",
+    "sword2_04",
+    "sword2_05",
+    "sword2_06",
+    "sword2_07",
+    "sword2_08",
+    "sword2_09",
+    "sword2_10",
+    "sword2_11",
+    "sword2_12",
+    "sword2_13",
+    "sword2_14",
+    "sword2_15",
+    "sword2_16",
+    "sword2_17",
+    "sword2_17_aid",
+    "sword3_01",
+    "sword3_02",
+    "sword3_03",
+    "sword3_04",
+    "sword3_05",
+    "sword3_06",
+    "sword3_07",
+    "sword3_08",
+    "sword3_09",
+    "sword3_10",
+    "sword3_11",
+    "sword3_12",
+    "sword3_13",
+    "sword3_14",
+    "sword3_15",
+    "sword3_16",
+    "sword3_17",
+    "sword3_17_aid",
+    "sword4_01",
+    "sword4_02",
+    "sword4_03",
+    "sword4_04",
+    "sword4_05",
+    "sword4_06",
+    "sword4_07",
+    "sword4_08",
+    "sword4_09",
+    "sword4_10",
+    "sword4_11",
+    "sword4_12",
+    "sword4_13",
+    "sword4_14",
+    "sword4_15",
+    "sword4_16",
+    "sword4_17",
+    "sword4_17_aid",
+    "sword5_01",
+    "sword5_02",
+    "sword5_03",
+    "sword5_04",
+    "sword5_05",
+    "sword5_06",
+    "sword5_07",
+    "sword5_08",
+    "sword5_09",
+    "sword5_10",
+    "sword5_11",
+    "sword5_12",
+    "sword5_13",
+    "sword5_14",
+    "sword5_15",
+    "sword5_16",
+    "sword5_17",
+    "sword5_17_aid",
+    "tension_rod",
+    "thumb_03_l_end",
+    "thumb_03_r_end",
+    "toe_l_end",
+    "toe_r_end",
+    "wheel01_l",
+    "wheel01_m",
+    "wheel01_r",
+    "wheel02_l",
+    "wheel02_r",
+    "wp_blade",
+    "wp_end",
+    "wp_grip",
+    "wp_middle"
+  ],
+  "mappings": {
+    "pelvis": {
+      "main": [
+        "pelvis"
+      ],
+      "aux": []
+    },
+    "spine_01": {
+      "main": [
+        "spine_01"
+      ],
+      "aux": []
+    },
+    "spine_02": {
+      "main": [
+        "spine_02"
+      ],
+      "aux": []
+    },
+    "spine_03": {
+      "main": [
+        "spine_03"
+      ],
+      "aux": [
+        "chest_1_l",
+        "chest_1_r",
+        "chest_2_l",
+        "chest_2_r",
+        "chest_3_l_end",
+        "chest_3_r_end"
+      ]
+    },
+    "neck": {
+      "main": [
+        "neck_01"
+      ],
+      "aux": [
+        "neck_untwist"
+      ]
+    },
+    "head": {
+      "main": [
+        "head"
+      ],
+      "aux": [
+        "Cm_Head",
+        "angulusoris_l",
+        "angulusoris_r",
+        "eyeBall_l",
+        "eyeBall_r",
+        "eyebrow01_l",
+        "eyebrow01_r",
+        "eyebrow02_l",
+        "eyebrow02_r",
+        "eyebrow03_l",
+        "eyebrow03_r",
+        "face_main",
+        "head_tip_end",
+        "highlight_01_l",
+        "highlight_01_r",
+        "highlight_02_l",
+        "highlight_02_r",
+        "highlight_03_l",
+        "highlight_03_r",
+        "insideeye_l",
+        "insideeye_r",
+        "iris_l",
+        "iris_r",
+        "jaw_01",
+        "jaw_01_l",
+        "jaw_01_r",
+        "jaw_02",
+        "jaw_02_l",
+        "jaw_02_r",
+        "jaw_03_l",
+        "jaw_03_r",
+        "lipdown_l",
+        "lipdown_m",
+        "lipdown_r",
+        "lipup_l",
+        "lipup_m",
+        "lipup_r",
+        "lowerteeth",
+        "loweyelid_l",
+        "loweyelid_r",
+        "outsideeye_l",
+        "outsideeye_r",
+        "pupil_l",
+        "pupil_r",
+        "soc_cm_head",
+        "tongue_01",
+        "tongue_02",
+        "upeyelid_l",
+        "upeyelid_r",
+        "upperteeth"
+      ]
+    },
+    "clavicle_L": {
+      "main": [
+        "clavicle_l"
+      ],
+      "aux": [
+        "clavicle_out_l"
+      ]
+    },
+    "upperarm_L": {
+      "main": [
+        "upperarm_l"
+      ],
+      "aux": [
+        "fixed_upperarm_l",
+        "upperarm_bck_l",
+        "upperarm_correctiveRoot_l",
+        "upperarm_ft_01_l",
+        "upperarm_fwd_l",
+        "upperarm_in_l",
+        "upperarm_out_l",
+        "upperarm_twist_01_l"
+      ]
+    },
+    "forearm_L": {
+      "main": [
+        "lowerarm_l"
+      ],
+      "aux": [
+        "fixed_hand_l",
+        "fixed_lowerarm_l",
+        "lowerarm_bck_l",
+        "lowerarm_correctiveRoot_l",
+        "lowerarm_fwd_l",
+        "lowerarm_twist_01_l",
+        "wrist_correctiveRoot_l"
+      ]
+    },
+    "hand_L": {
+      "main": [
+        "hand_l"
+      ],
+      "aux": []
+    },
+    "thigh_L": {
+      "main": [
+        "thigh_l"
+      ],
+      "aux": [
+        "fixed_thigh_l",
+        "thigh_bck_l",
+        "thigh_correctiveRoot_l",
+        "thigh_ft_01_l",
+        "thigh_fwd_l",
+        "thigh_out_l",
+        "thigh_twist_01_l"
+      ]
+    },
+    "shin_L": {
+      "main": [
+        "calf_l"
+      ],
+      "aux": [
+        "calf_bck_l",
+        "calf_correctiveRoot_l",
+        "calf_fix_l",
+        "calf_fwd_l",
+        "calf_kneeBack_l",
+        "calf_knee_l",
+        "calf_twist_01_l",
+        "calf_twist_fwd_l",
+        "fixed_calf_l"
+      ]
+    },
+    "foot_L": {
+      "main": [
+        "foot_l"
+      ],
+      "aux": [
+        "fixed_foot_l",
+        "foot_bck_l",
+        "foot_fwd_l"
+      ]
+    },
+    "toe_L": {
+      "main": [
+        "ball_l"
+      ],
+      "aux": []
+    },
+    "thumb_01_L": {
+      "main": [
+        "thumb_01_l"
+      ],
+      "aux": []
+    },
+    "thumb_02_L": {
+      "main": [
+        "thumb_02_l"
+      ],
+      "aux": []
+    },
+    "thumb_03_L": {
+      "main": [
+        "thumb_03_l"
+      ],
+      "aux": []
+    },
+    "index_01_L": {
+      "main": [
+        "index_01_l"
+      ],
+      "aux": []
+    },
+    "index_02_L": {
+      "main": [
+        "index_02_l"
+      ],
+      "aux": []
+    },
+    "index_03_L": {
+      "main": [
+        "index_03_l"
+      ],
+      "aux": []
+    },
+    "middle_01_L": {
+      "main": [
+        "middle_01_l"
+      ],
+      "aux": []
+    },
+    "middle_02_L": {
+      "main": [
+        "middle_02_l"
+      ],
+      "aux": []
+    },
+    "middle_03_L": {
+      "main": [
+        "middle_03_l"
+      ],
+      "aux": []
+    },
+    "ring_01_L": {
+      "main": [
+        "ring_01_l"
+      ],
+      "aux": []
+    },
+    "ring_02_L": {
+      "main": [
+        "ring_02_l"
+      ],
+      "aux": []
+    },
+    "ring_03_L": {
+      "main": [
+        "ring_03_l"
+      ],
+      "aux": []
+    },
+    "pinky_01_L": {
+      "main": [
+        "pinky_01_l"
+      ],
+      "aux": []
+    },
+    "pinky_02_L": {
+      "main": [
+        "pinky_02_l"
+      ],
+      "aux": []
+    },
+    "pinky_03_L": {
+      "main": [
+        "pinky_03_l"
+      ],
+      "aux": []
+    },
+    "clavicle_R": {
+      "main": [
+        "clavicle_r"
+      ],
+      "aux": [
+        "clavicle_out_r"
+      ]
+    },
+    "upperarm_R": {
+      "main": [
+        "upperarm_r"
+      ],
+      "aux": [
+        "fixed_upperarm_r",
+        "upperarm_bck_r",
+        "upperarm_correctiveRoot_r",
+        "upperarm_ft_01_r",
+        "upperarm_fwd_r",
+        "upperarm_in_r",
+        "upperarm_out_r",
+        "upperarm_twist_01_r"
+      ]
+    },
+    "forearm_R": {
+      "main": [
+        "lowerarm_r"
+      ],
+      "aux": [
+        "fixed_hand_r",
+        "fixed_lowerarm_r",
+        "lowerarm_bck_r",
+        "lowerarm_correctiveRoot_r",
+        "lowerarm_fwd_r",
+        "lowerarm_twist_01_r",
+        "wrist_correctiveRoot_r"
+      ]
+    },
+    "hand_R": {
+      "main": [
+        "hand_r"
+      ],
+      "aux": []
+    },
+    "thigh_R": {
+      "main": [
+        "thigh_r"
+      ],
+      "aux": [
+        "fixed_thigh_r",
+        "thigh_bck_r",
+        "thigh_correctiveRoot_r",
+        "thigh_ft_01_r",
+        "thigh_fwd_r",
+        "thigh_out_r",
+        "thigh_twist_01_r"
+      ]
+    },
+    "shin_R": {
+      "main": [
+        "calf_r"
+      ],
+      "aux": [
+        "calf_bck_r",
+        "calf_correctiveRoot_r",
+        "calf_fix_r",
+        "calf_fwd_r",
+        "calf_kneeBack_r",
+        "calf_knee_r",
+        "calf_twist_01_r",
+        "calf_twist_fwd_r",
+        "fixed_calf_r"
+      ]
+    },
+    "foot_R": {
+      "main": [
+        "foot_r"
+      ],
+      "aux": [
+        "fixed_foot_r",
+        "foot_bck_r",
+        "foot_fwd_r"
+      ]
+    },
+    "toe_R": {
+      "main": [
+        "ball_r"
+      ],
+      "aux": []
+    },
+    "thumb_01_R": {
+      "main": [
+        "thumb_01_r"
+      ],
+      "aux": []
+    },
+    "thumb_02_R": {
+      "main": [
+        "thumb_02_r"
+      ],
+      "aux": []
+    },
+    "thumb_03_R": {
+      "main": [
+        "thumb_03_r"
+      ],
+      "aux": []
+    },
+    "index_01_R": {
+      "main": [
+        "index_01_r"
+      ],
+      "aux": []
+    },
+    "index_02_R": {
+      "main": [
+        "index_02_r"
+      ],
+      "aux": []
+    },
+    "index_03_R": {
+      "main": [
+        "index_03_r"
+      ],
+      "aux": []
+    },
+    "middle_01_R": {
+      "main": [
+        "middle_01_r"
+      ],
+      "aux": []
+    },
+    "middle_02_R": {
+      "main": [
+        "middle_02_r"
+      ],
+      "aux": []
+    },
+    "middle_03_R": {
+      "main": [
+        "middle_03_r"
+      ],
+      "aux": []
+    },
+    "ring_01_R": {
+      "main": [
+        "ring_01_r"
+      ],
+      "aux": []
+    },
+    "ring_02_R": {
+      "main": [
+        "ring_02_r"
+      ],
+      "aux": []
+    },
+    "ring_03_R": {
+      "main": [
+        "ring_03_r"
+      ],
+      "aux": []
+    },
+    "pinky_01_R": {
+      "main": [
+        "pinky_01_r"
+      ],
+      "aux": []
+    },
+    "pinky_02_R": {
+      "main": [
+        "pinky_02_r"
+      ],
+      "aux": []
+    },
+    "pinky_03_R": {
+      "main": [
+        "pinky_03_r"
+      ],
+      "aux": []
+    }
+  }
+}
