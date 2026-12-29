@@ -28,10 +28,13 @@ class MHW_PT_IcebornePipeline(Panel):
         col.operator("mhw_gacha.set_up_eyes", text="Make Eyes Look Around", icon="HIDE_OFF")
 
         phys = layout.column(align=True)
+        phys.label(text="Before One-Click Convert (optional):", icon="PHYSICS")
+        phys.operator("mhw_gacha.tag_physics_from_source", text="Tag Physics From Source Collections", icon="GROUP_VERTEX")
         phys.label(text="After creating the CTC chains:", icon="PHYSICS")
         phys.operator("mhw_gacha.set_physics", text="Set Cloth and Hair Physics", icon="FORCE_WIND").kind = "AUTO"
         phys.operator_menu_enum("mhw_gacha.set_physics", "kind", text="Set Selected Chains As", icon="RESTRICT_SELECT_OFF")
         phys.operator("mhw_gacha.add_head_ball", text="Add Head Ball", icon="MESH_UVSPHERE")
+        phys.operator("mhw_gacha.clamp_collisions", text="Fix Rest Collisions", icon="SHADERFX")
 
         layout.separator()
         layout.operator("mhw_gacha.check_my_mod", text="Check My Mod", icon="VIEWZOOM")
@@ -59,6 +62,8 @@ class MHW_PT_IcebornePipeline(Panel):
             note.label(text="run Sync Outline + Lining Weights or defer face outline.")
         opts.prop(props, "lift_matcap_tights")
         opts.prop(props, "mmd_atlas_override_path")
+        opts.prop(props, "bake_sp_embers")
+        opts.prop(props, "bake_toon_look")
         opts.prop(props, "output_textures_dir")
 
         steps = layout.box()

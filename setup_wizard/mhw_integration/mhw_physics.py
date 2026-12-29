@@ -61,6 +61,7 @@ class Chain:
     anchor: int
     points: np.ndarray
     materials: Counter = field(default_factory=Counter)
+    hints: Counter = field(default_factory=Counter)
 
     @property
     def start(self):
@@ -69,6 +70,122 @@ class Chain:
     @property
     def end(self):
         return self.points[-1]
+
+
+SOURCE_TAG_PREFIX = "MHW_PHYS_KIND_"
+
+# Source-bone name hints -> MHW physics kind (run before the skeleton is converted to MhBone_*)
+_SOURCE_KIND_RULES = (
+    ("BANGS", re.compile(r"(?:^|[_\-\s.])(?:bang|bangs|fringe|ahoge|forelock)", re.I)),
+    ("RIBBON", re.compile(r"(?:ribbon|riband|bow|ribbon_bone)", re.I)),
+    ("SKIRT", re.compile(r"(?:skirt|hem|dress|qun|裙)", re.I)),
+    ("COAT", re.compile(r"(?:coat|cape|cloak|jacket|tail|overskirt)", re.I)),
+    ("SLEEVE", re.compile(r"(?:sleeve|cuff)", re.I)),
+    ("COLLAR", re.compile(r"(?:collar|lapel)", re.I)),
+    ("TIE", re.compile(r"(?:tie|neckband|necktie)", re.I)),
+    ("STRAP", re.compile(r"(?:strap|belt|band|garter|buckle)", re.I)),
+    ("CHEST", re.compile(r"(?:chest|bust|breast|boob)", re.I)),
+)
+_SOURCE_HAIR_RE = re.compile(r"(?:hair|kami|ahoge|bang|fringe)", re.I)
+_SOURCE_CLOTH_COLLS = {"clothes", "cloth", "dress", "skirt", "coat", "physics", "secondary", "extra"}
+_SOURCE_HAIR_COLLS = {"hair", "bangs", "fringe"}
+
+
+def source_kind_for_bone(name: str, collection_names=()):
+    """Guess an MHW physics kind when the source bone name says what it is.
+
+    Only explicit keywords are tagged; generic hair/cloth collection members (e.g. ``dyn_hair1_01_f``
+    which is a front bang) are left to ``guess_kind`` which uses position and material. Tagging every
+    hair bone as BACK_HAIR made the head ball fail because no chain stayed BANGS.
+    """
+    low = (name or "").lower()
+    if low.startswith("mhbone_"):
+        return None
+    for kind, rx in _SOURCE_KIND_RULES:
+        if rx.search(low):
+            return kind
+    return None
+
+
+def tag_physics_kinds(armature, meshes=None):
+    """Write ``MHW_PHYS_KIND_*`` vertex-group tags from the source skeleton collections/bone names.
+
+    Run after MHW Prep and before Modding Toolkit converts the skeleton to ``MhBone_*``. The tags
+    survive the conversion on the meshes and let ``Set Cloth and Hair Physics`` use the source
+    Hair / Clothes / Dress classification instead of guessing only by position.
+    """
+    if armature is None or getattr(armature, "type", None) != "ARMATURE":
+        return {"tagged_bones": 0, "tagged_meshes": 0, "kinds": {}}
+    coll_of = defaultdict(list)
+    for coll in getattr(armature.data, "collections", []) or []:
+        for bone in getattr(coll, "bones", ()) or ():
+            coll_of[bone.name].append(coll.name)
+    kind_by_bone = {}
+    for bone in armature.data.bones:
+        kind = source_kind_for_bone(bone.name, coll_of.get(bone.name, ()))
+        if kind:
+            kind_by_bone[bone.name] = kind
+    counts = Counter(kind_by_bone.values())
+    if not kind_by_bone:
+        return {"tagged_bones": 0, "tagged_meshes": 0, "kinds": {}}
+
+    tagged_meshes = 0
+    for obj in (meshes if meshes is not None else bpy.data.objects):
+        if obj.type != "MESH" or _is_shell(obj):
+            continue
+        obj_kinds = {}
+        for g in obj.vertex_groups:
+            kind = kind_by_bone.get(g.name)
+            if kind:
+                obj_kinds[g.index] = kind
+        if not obj_kinds:
+            continue
+        for old in [g for g in obj.vertex_groups if g.name.startswith(SOURCE_TAG_PREFIX)]:
+            obj.vertex_groups.remove(old)
+        by_kind = defaultdict(list)
+        for v in obj.data.vertices:
+            best = Counter()
+            for w in v.groups:
+                kind = obj_kinds.get(w.group)
+                if kind and w.weight > 0.001:
+                    best[kind] += w.weight
+            if best:
+                by_kind[best.most_common(1)[0][0]].append(v.index)
+        if not by_kind:
+            continue
+        for kind, verts in by_kind.items():
+            name = SOURCE_TAG_PREFIX + kind
+            vg = obj.vertex_groups.get(name) or obj.vertex_groups.new(name=name)
+            vg.add(verts, 1.0, "REPLACE")
+        obj["mhw_source_physics_kinds"] = sorted(by_kind)
+        tagged_meshes += 1
+    return {"tagged_bones": len(kind_by_bone), "tagged_meshes": tagged_meshes,
+            "kinds": {k: int(v) for k, v in counts.items()}}
+
+
+def _hint_shares(armatures):
+    """``{(armature name, bone name): Counter(kind: weight)}`` from the MHW_PHYS_KIND_* tags."""
+    hints = defaultdict(Counter)
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or _is_shell(obj):
+            continue
+        arm = next((m.object for m in obj.modifiers if m.type == "ARMATURE" and m.object), obj.parent)
+        if arm not in armatures:
+            continue
+        kind_groups = {g.index: g.name[len(SOURCE_TAG_PREFIX):] for g in obj.vertex_groups
+                       if g.name.startswith(SOURCE_TAG_PREFIX)}
+        if not kind_groups:
+            continue
+        bone_groups = {g.index: g.name for g in obj.vertex_groups if g.name in arm.data.bones}
+        for v in obj.data.vertices:
+            kinds = [kind_groups[g.group] for g in v.groups if g.group in kind_groups and g.weight > 0.5]
+            if not kinds:
+                continue
+            for g in v.groups:
+                if g.group in bone_groups and g.weight > 0.001:
+                    for k in kinds:
+                        hints[arm.name, bone_groups[g.group]][k] += g.weight
+    return hints
 
 
 def bone_point(armature, name):
@@ -133,9 +250,11 @@ def find_chains(scene):
         chains.append(Chain(obj, armature, bones, [n for _, _, n in nodes], _bone_id(parent.name) if parent else 0,
                             np.array([bone_point(armature, b) for b in bones])))
     shares = _material_shares({c.armature for c in chains})
+    hint_shares = _hint_shares({c.armature for c in chains})
     for c in chains:
         for b in c.bones:
             c.materials.update(shares[c.armature.name, b])
+            c.hints.update(hint_shares[c.armature.name, b])
     return chains
 
 
@@ -150,7 +269,12 @@ def _has_mirror(chain, chains):
 
 
 def guess_kind(chain, chains):
-    """What a chain is, from the body bone it hangs from, its material, and where it starts and ends."""
+    """What a chain is, from source tags, the body bone it hangs from, its material, and position."""
+    if chain.hints:
+        total = sum(chain.hints.values())
+        kind, weight = chain.hints.most_common(1)[0]
+        if total > 0 and weight / total >= 0.5 and kind in KINDS:
+            return kind
     start, end = chain.start, chain.end
     way = end - start
     if chain.anchor in HEAD_BONES:
@@ -167,7 +291,11 @@ def guess_kind(chain, chains):
     if chain.anchor in LEG_BONES:
         return "STRAP"
     if chain.anchor in HIP_BONES or chain.anchor == 2 and start[2] < WAIST_HEIGHT:
-        return "SKIRT" if abs(start[0]) < 2.0 or _has_mirror(chain, chains) else "STRAP"
+        # Hip-attached things that hang 15 cm or more are skirt/coat panels, not belts/straps.
+        # (On Ashley the long split skirt panels were falling through to STRAP because the left/right
+        # panels are not exact mirror at the same anchor.)
+        drop = start[2] - end[2]
+        return "SKIRT" if drop > 15.0 or abs(start[0]) < 2.0 or _has_mirror(chain, chains) else "STRAP"
     if way[1] < -5.0 and abs(way[1]) > 2.0 * abs(way[2]):
         return "CHEST"
     if end[2] < 0.0:
@@ -211,6 +339,131 @@ def _selected_chains(context, chains):
     return [c for c in chains if c.obj in picked]
 
 
+def clear_physics_tags(scene):
+    """Remove the temporary MHW_PHYS_KIND_* vertex groups once Set Physics has read them."""
+    removed = 0
+    for obj in scene.objects:
+        if obj.type != "MESH":
+            continue
+        for g in [g for g in obj.vertex_groups if g.name.startswith(SOURCE_TAG_PREFIX)]:
+            obj.vertex_groups.remove(g)
+            removed += 1
+    return removed
+
+
+def _segment_distance(p, a, b):
+    v = b - a
+    l2 = float(v @ v)
+    t = 0.0 if l2 < 1e-9 else max(0.0, min(1.0, float((p - a) @ v) / l2))
+    return float(np.linalg.norm(p - (a + t * v)))
+
+
+def clamp_rest_collisions(scene, clearance_cm=0.5, min_radius_cm=1.0):
+    """Shrink or remove CCL shapes that touch chain joints at rest (same-piece only).
+
+    The default full-body CCL capsules are too fat for close-fitting hair/skirts: a rest
+    penetration makes the solver push hair out into spikes and makes cloth feel stiff. Returns a
+    report dict with how many shapes were shrunk/removed and the worst penetration before.
+    """
+    import bpy
+    bpy.context.view_layer.update()
+    report = {"shrunk": [], "removed": [], "worst_before_cm": 0.0}
+    for col in bpy.data.collections:
+        if not (col.name.endswith(".ctc") or col.get("~TYPE") == "MHW_CTC_COLLECTION"):
+            continue
+        objs = list(col.all_objects)
+        chains = [o for o in objs if o.get("~TYPE") == "MHW_CTC_CHAIN"]
+        if not chains:
+            continue
+        joints = []
+        arm = None
+        for ch in chains:
+            nodes = [x for x in ch.children_recursive if x.get("~TYPE") == "MHW_CTC_NODE"]
+            pts = []
+            for n in nodes:
+                con = next((c for c in n.constraints if getattr(c, "target", None) and getattr(c, "subtarget", "")), None)
+                if not con:
+                    continue
+                arm = con.target
+                bone = arm.data.bones.get(con.subtarget)
+                if not bone:
+                    continue
+                pos = np.array(arm.matrix_world @ bone.head_local) * 100.0
+                rad = float(n.mhw_ctc_node.BoneColRadius) if hasattr(n, "mhw_ctc_node") else 1.0
+                pts.append((pos, rad))
+            joints.extend(pts[1:])  # root joint stays rigid, movable joints collide
+        if not joints or arm is None:
+            continue
+        collapse = []
+        seen = set()
+        for o in objs:
+            if o.name in seen:
+                continue
+            seen.add(o.name)
+            t = o.get("~TYPE")
+            if t == "MHW_CCL_SPHERE":
+                con = next((c for c in o.constraints if getattr(c, "target", None)), None)
+                if con is None or con.target != arm:
+                    continue
+                cen = np.array(o.matrix_world.translation) * 100.0
+                rad = float(o.mhw_ccl_collision.ColRadius)
+                allowed = min(float(np.linalg.norm(p - cen)) - nr - clearance_cm for p, nr in joints)
+                if allowed < rad:
+                    report["worst_before_cm"] = min(report["worst_before_cm"], allowed - rad)
+                    if allowed >= min_radius_cm:
+                        o.mhw_ccl_collision.ColRadius = max(min_radius_cm, round(allowed - 0.02, 2))
+                        report["shrunk"].append((col.name, o.name, round(rad, 2), round(o.mhw_ccl_collision.ColRadius, 2)))
+                    else:
+                        collapse.append(o)
+            elif t == "MHW_CCL_CAPSULE":
+                kids = list(o.children)
+                st = next((x for x in kids if x.get("~TYPE") == "MHW_CCL_CAPSULE_START"), None)
+                en = next((x for x in kids if x.get("~TYPE") == "MHW_CCL_CAPSULE_END"), None)
+                if st is None or en is None:
+                    continue
+                p0 = np.array(st.matrix_world.translation) * 100.0
+                p1 = np.array(en.matrix_world.translation) * 100.0
+                rad = float(o.mhw_ccl_collision.ColRadius)
+                allowed = min(_segment_distance(p, p0, p1) - nr - clearance_cm for p, nr in joints)
+                if allowed < rad:
+                    report["worst_before_cm"] = min(report["worst_before_cm"], allowed - rad)
+                    if allowed >= min_radius_cm:
+                        o.mhw_ccl_collision.ColRadius = max(min_radius_cm, round(allowed - 0.02, 2))
+                        report["shrunk"].append((col.name, o.name, round(rad, 2), round(o.mhw_ccl_collision.ColRadius, 2)))
+                    else:
+                        collapse.append((o, st, en))
+        for item in collapse:
+            if isinstance(item, tuple):
+                root, st, en = item
+                report["removed"].append((col.name, root.name))
+                for x in (en, st, root):
+                    try:
+                        bpy.data.objects.remove(x, do_unlink=True)
+                    except Exception:
+                        pass
+            else:
+                report["removed"].append((col.name, item.name))
+                try:
+                    bpy.data.objects.remove(item, do_unlink=True)
+                except Exception:
+                    pass
+    bpy.context.view_layer.update()
+    return report
+
+
+class MHW_OT_ClampCollisions(Operator):
+    """Shrink or remove collision shapes that intersect cloth/hair joints at rest"""
+    bl_idname = "mhw_gacha.clamp_collisions"
+    bl_label = "Fix Rest Collisions"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        rep = clamp_rest_collisions(context.scene)
+        self.report({"INFO"}, f"Rest collisions: {len(rep['shrunk'])} shrunk, {len(rep['removed'])} removed "
+                              f"(worst {rep['worst_before_cm']:.2f} cm).")
+        return {"FINISHED"}
+
+
 class MHW_OT_SetPhysics(Operator):
     """Give every cloth and hair chain the settings of its material. With chains selected, change only those"""
     bl_idname = "mhw_gacha.set_physics"
@@ -238,6 +491,7 @@ class MHW_OT_SetPhysics(Operator):
             apply_kind(chain, kind)
             counts[KINDS[kind][0]] += 1
             print(f"[MHW Mode] {chain.obj.name}: {KINDS[kind][0]}")
+        clear_physics_tags(context.scene)
         self.report({"INFO"}, "Physics set: " + ", ".join(f"{n} {name}" for name, n in counts.most_common()))
         return {"FINISHED"}
 
@@ -264,6 +518,29 @@ def _head_balls(scene):
     """Balls that already sit on the head bone."""
     return [o for o in scene.objects if o.get("~TYPE") == "MHW_CCL_SPHERE"
             and any(getattr(c, "subtarget", "") == HEAD_BONE for c in o.constraints)]
+
+
+class MHW_OT_TagPhysicsFromSource(Operator):
+    """Tag source hair/cloth bones by kind before converting to MhBone_* (for Set Cloth and Hair Physics)"""
+    bl_idname = "mhw_gacha.tag_physics_from_source"
+    bl_label = "Tag Physics From Source Collections"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        arms = [o for o in context.selected_objects if o.type == "ARMATURE"]
+        arm = arms[0] if arms else next(
+            (o for o in context.scene.objects if o.type == "ARMATURE"
+             and not any(b.name.startswith("MhBone_") for b in o.data.bones)), None)
+        if arm is None:
+            self.report({"ERROR"}, "No unconverted source armature found (run before One-Click Convert).")
+            return {"CANCELLED"}
+        res = tag_physics_kinds(arm, [o for o in context.scene.objects if o.type == "MESH"])
+        if not res["tagged_bones"]:
+            self.report({"WARNING"}, "No source hair/cloth bones found to tag.")
+            return {"CANCELLED"}
+        kinds = ", ".join(f"{k} {n}" for k, n in sorted(res["kinds"].items()))
+        self.report({"INFO"}, f"Tagged {res['tagged_bones']} source bones ({kinds}) on {res['tagged_meshes']} mesh(es).")
+        return {"FINISHED"}
 
 
 class MHW_OT_AddHeadBall(Operator):
@@ -315,7 +592,7 @@ class MHW_OT_AddHeadBall(Operator):
         return next((o for o in set(bpy.data.objects) - before if o.get("~TYPE") == "MHW_CCL_SPHERE"), None)
 
 
-_CLASSES = (MHW_OT_SetPhysics, MHW_OT_AddHeadBall)
+_CLASSES = (MHW_OT_SetPhysics, MHW_OT_AddHeadBall, MHW_OT_TagPhysicsFromSource, MHW_OT_ClampCollisions)
 
 
 def register_physics():

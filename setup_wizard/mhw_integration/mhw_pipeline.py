@@ -169,6 +169,8 @@ class MHW_OT_ConvertTextures(Operator):
             lift_matcap_tights=lift,
             meshes=[o for o in context.scene.objects if o.type == "MESH"],
             mmd_atlas_override_path=mmd_override or None,
+            bake_sp_embers=(props.bake_sp_embers if props else True),
+            bake_toon_look=(props.bake_toon_look if props else True),
         )
         context.scene["mhw_textures_result_json"] = json.dumps(res, default=str)
         self.report({"INFO"}, f"Converted {len(res.get('manifest_entries', []))} MHW texture(s) into {odir}.")
@@ -309,6 +311,13 @@ class MHW_OT_RunZZZMHWPrep(Operator):
         meshes, summary["split_meshes"] = split_combined_meshes(meshes, metadata)
         summary["see_through"] = mark_see_through_faces(meshes, metadata)
         summary["materials"] = set_up_base_materials(meshes, metadata)
+        # Tag source hair/cloth bones by kind before later conversion to MhBone_* (Phase 5 physics helper)
+        if armature is not None:
+            try:
+                from setup_wizard.mhw_integration.mhw_physics import tag_physics_kinds
+                summary["physics_tags"] = tag_physics_kinds(armature, meshes)
+            except Exception as exc:
+                summary["physics_tags"] = {"skipped": str(exc)}
 
         # 4. Delete ZZZ upper-eyelid shadow overlay strips (other games keep them in a material of their own)
         if (props is None or props.delete_eyeshadow_strips) and game in ("ZENLESS_ZONE_ZERO", "UNKNOWN"):
@@ -357,6 +366,8 @@ class MHW_OT_RunZZZMHWPrep(Operator):
                     lift_matcap_tights=(props.lift_matcap_tights if props else True),
                     meshes=[o for o in context.scene.objects if o.type == "MESH"],
                     mmd_atlas_override_path=mmd_override or None,
+                    bake_sp_embers=(props.bake_sp_embers if props else True),
+                    bake_toon_look=(props.bake_toon_look if props else True),
                 )
                 summary["textures"]["output_dir"] = os.path.abspath(odir)
             except ImportError as exc:

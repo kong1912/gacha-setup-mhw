@@ -1,6 +1,6 @@
 # MHW: Iceborne Mode Guide
 
-This fork of [PaoloESAN/gacha-setup](https://github.com/PaoloESAN/gacha-setup) (based on its commit `f2efa80`, v3.9.5) adds a switch called **MHW: Iceborne Mode**. It prepares a game character in Blender so it can be turned into a Monster Hunter World: Iceborne armor mod (`.mod3`). With the switch off, the add-on works exactly like the original.
+This fork of [PaoloESAN/gacha-setup](https://github.com/PaoloESAN/gacha-setup) (based on its commit `f2efa80`, v3.9.5, with the upstream v3.9.6 / main updates merged: New Silver Palace shader with Embers/Silk, face-rig fixes and v3.9.6 bug fixes) adds a switch called **MHW: Iceborne Mode**. It prepares a game character in Blender so it can be turned into a Monster Hunter World: Iceborne armor mod (`.mod3`). With the switch off, the add-on works exactly like the original.
 
 **Status:** looked at in Blender 5.3.1 with 12 characters from 10 games. Three characters have been tested in game: Sparxie (Honkai: Star Rail), Chisa (Wuthering Waves, made with the buttons below), and Anna (Wuthering Waves, also made with the buttons). Anna's look and the rest of her movement passed; her long back-hair physics still needs tuning. The other games have not been seen in game.
 
@@ -27,7 +27,8 @@ Marks used below: `[measured]` = checked in files or Blender renders, `[untested
 | Line the cloth | Adds an inside to open coats and skirts, because MHW does not draw the back of a surface. |
 | Outlines | Builds dark outlines with their own thickness for cloth, hair, skin, face and fingers. No outline on veils, lace, eyes, brows or lashes. The face outline follows the face shapes and has no parts inside the mouth. |
 | Materials | Gives every material a matte shader with its colour picture. The picture's alpha is connected only on see-through or cut-out cloth. |
-| Textures | Writes color, normal and roughness maps as PNG, plus a list of the exact `TexConv` settings to turn them into `.tex`. |
+| Textures | Writes color, normal and roughness maps as PNG, plus a list of the exact `TexConv` settings to turn them into `.tex`. Silver Palace: optional **Bake Silver Palace Embers** (static `SP Embers` formula into BML + `_EMI.png`) and **Bake Toon Look** (Kajiya hair highlights painted into hair BML, warm ink outline from `PowerOutlineColor`). |
+| Physics tags | Records source Hair/Clothes/Dress bone kinds as temporary `MHW_PHYS_KIND_*` tags so **Set Cloth and Hair Physics** uses them before guessing by position; tags are removed after physics is set. |
 | Check | Writes a report: `FAIL` = something is wrong, `WARN` = look at it, `TODO` = normal, a later step does it. |
 
 ---
@@ -45,7 +46,7 @@ Marks used below: `[measured]` = checked in files or Blender renders, `[untested
 | Neverness to Everness | Elyms | `.uemodel`, one mesh cut into face / hair / body, normals flipped |
 | Arknights: Endfield | Kay | effect parts removed, see-through jacket and tail |
 | Honkai: Nexus Anima | Parayaya | idle pose cleared, face and eye masks removed |
-| Silver Palace | Ashley, ALF, Cordelia | 4 `.uemodel` files joined, eye shine layers removed, bangs fade ignored, normals flipped |
+| Silver Palace | Ashley, ALF, Cordelia, Red Rose | multiple `.uemodel` files joined, eye shine layers removed, bangs fade ignored, normals flipped |
 
 
 The same game can name its parts differently for another character, so look at the result before you go on. Miliastra Wonderland, which the original add-on also supports, has not been tried with MHW: Iceborne Mode `[untested]`.
@@ -111,10 +112,12 @@ In an empty scene **Run MHW Prep (any game)** asks for the model file (`.uemodel
 | `mhw_gacha.audit_readiness` | Runs the check report |
 | `mhw_gacha.make_face_shapes` | Wuthering Waves only: turns the character's own face shapes into the 17 shapes the MHW face plugin looks for, on the face and its outline |
 | `mhw_gacha.set_up_eyes` | **Make Eyes Look Around**: splits the irises from the whites and lets them follow 20% of the game's eye bones. Use it after the face is on the helm skeleton with facial bones |
-| `mhw_gacha.set_physics` | **Set Cloth and Hair Physics**: gives every CTC chain the settings of what it is (bangs, side hair, back hair, hair ribbon, chest, skirt, coat, sleeve, collar, tie, strap). With chains selected it changes only those; **Set Selected Chains As** picks the kind by hand |
+| `mhw_gacha.set_physics` | **Set Cloth and Hair Physics**: gives every CTC chain the settings of what it is (bangs, side hair, back hair, hair ribbon, chest, skirt, coat, sleeve, collar, tie, strap). Uses source physics tags when present, then removes them. With chains selected it changes only those; **Set Selected Chains As** picks the kind by hand |
+| `mhw_gacha.clamp_collisions` | **Fix Rest Collisions**: shrinks (or removes) every CCL shape that intersects a cloth or hair chain joint at rest, keeping at least 0.5 cm clearance (minimum radius 1 cm). Run after creating collisions/chains; reports how many shapes changed |
+| `mhw_gacha.tag_physics_from_source` | **Tag Physics From Source Collections**: marks source hair/cloth bones by kind before One-Click Convert (run automatically by Run MHW Prep) |
 | `mhw_gacha.add_head_ball` | **Add Head Ball**: adds (or updates) the collision ball on `MhBone_004` that keeps the bangs out of the face, sized to the bangs |
 | `mhw_gacha.check_my_mod` | **Check My Mod**: run it before exporting. Lists the mistakes that broke earlier ports (points without a bone, shiny materials, outlines drawn from both sides, parts without a game material, face shapes left on, a bent skeleton pose, leftover chain marks on hunter bones, bangs without a head ball, untouched physics, missing collision files) and how to fix each one. Changes nothing. If Modding Toolkit or MHW Model Editor is turned off it now says so instead of crashing |
-| `mhw_gacha.add_bone_templates` | Adds the bone templates for Wuthering Waves, Genshin Impact and Honkai: Star Rail (also fits Nexus Anima) to Modding Toolkit and picks the one whose names the active skeleton uses. When clothes hang below the feet it puts the soles on the floor and tells you which option to untick in One-Click Convert |
+| `mhw_gacha.add_bone_templates` | Adds the bone templates for Wuthering Waves, Genshin Impact, Honkai: Star Rail (also fits Nexus Anima) and Silver Palace to Modding Toolkit and picks the one whose names the active skeleton uses. When clothes hang below the feet it puts the soles on the floor and tells you which option to untick in One-Click Convert |
 
 **After any weight change** (hunter skeleton, face bones, cloth chains) run **Sync Outline + Lining Weights**. Otherwise the outlines and linings slide through the cloth. If you will rig the face later, you can also turn on **Defer Face Outline** and build that outline at the end.
 
@@ -126,7 +129,7 @@ It prepares the model; it does **not** make a mod you can install. These steps c
 
 1. Put the model on the hunter skeleton (T-pose, `MhBone_NNN` bones) and split it into armor pieces, one material per mesh.
 2. Set up the face, for example through HelmFace.
-3. Create the CTC chains and body collisions with Modding Toolkit, then press **Set Cloth and Hair Physics** and **Add Head Ball**. Before One-Click Create Chain, select all bones in Pose Mode and press **Clear Mark**, or neck, arms and fingers get physics too.
+3. Create the CTC chains and body collisions with Modding Toolkit, then press **Set Cloth and Hair Physics**, **Fix Rest Collisions** and **Add Head Ball**. Before One-Click Create Chain, select all bones in Pose Mode and press **Clear Mark**, or neck, arms and fingers get physics too.
 4. Straighten the skeletons: in Pose Mode `A`, `Alt+G`, `Alt+R`, `Alt+S`. A bent bone is exported as a broken limb.
 5. Export `.mod3`, `.mrl3` and `.tex`, for example with MHW Model Editor and Modding Toolkit.
 6. Check the finished zip with `mod_verify.py` from [mhw-model-modding-skills](https://github.com/kong1912/mhw-model-modding-skills), then test it in game.

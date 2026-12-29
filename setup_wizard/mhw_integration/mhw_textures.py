@@ -333,10 +333,257 @@ def convert_masks_to_mhw_rmt(
 
 
 # ---------------------------------------------------------------------------
+# Silver Palace static bakes (embers/emissive + toon highlights)
+# ---------------------------------------------------------------------------
+
+def _norm_key(name) -> str:
+    return re.sub(r"[\s_]+", "", str(name)).lower()
+
+
+def _find_param(mapping, *names, default=None):
+    """Case/space/underscore-insensitive lookup in a material parameter dict."""
+    if not mapping:
+        return default
+    index = {_norm_key(k): k for k in mapping}
+    for n in names:
+        k = index.get(_norm_key(n))
+        if k is not None:
+            return mapping[k]
+    return default
+
+
+def _color_floats(colors, *names, default=(0.0, 0.0, 0.0, 1.0)):
+    v = _find_param(colors, *names)
+    if isinstance(v, (list, tuple)) and len(v) >= 3:
+        return np.array([float(x) for x in v[:3]], dtype=np.float32)
+    if isinstance(v, dict) and all(c in v for c in "RGB"):
+        return np.array([float(v["R"]), float(v["G"]), float(v["B"])], dtype=np.float32)
+    return np.array(default[:3], dtype=np.float32)
+
+
+def _slot_path(raw_slots, *names) -> Optional[str]:
+    """Resolve a texture path by its material slot name (case/space insensitive)."""
+    low = {_norm_key(k): v for k, v in (raw_slots or {}).items()}
+    for n in names:
+        item = low.get(_norm_key(n))
+        if isinstance(item, dict):
+            p = item.get("path")
+            if p and os.path.isfile(p):
+                return p
+    return None
+
+
+def _srgb_to_linear(c):
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _linear_to_srgb(c):
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1.0 / 2.4) - 0.055)
+
+
+def _smoothstep(x, edge0, edge1):
+    span = float(edge1) - float(edge0)
+    if abs(span) < 1e-8:
+        return (np.asarray(x) >= edge1).astype(np.float32)
+    t = np.clip((np.asarray(x, dtype=np.float32) - edge0) / span, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _resize_nearest(arr: np.ndarray, h: int, w: int) -> np.ndarray:
+    if arr.shape[0] == h and arr.shape[1] == w:
+        return arr
+    ys = np.clip((np.arange(h) * arr.shape[0] // max(h, 1)), 0, arr.shape[0] - 1)
+    xs = np.clip((np.arange(w) * arr.shape[1] // max(w, 1)), 0, arr.shape[1] - 1)
+    return arr[np.ix_(ys, xs)]
+
+
+def _sample_luma(noise_u8: np.ndarray, h: int, w: int, scale_u: float, scale_v: float,
+                 off_u: float = 0.0, off_v: float = 0.0) -> np.ndarray:
+    """UV-tile a texture at the output resolution and return a 0..1 luminance field."""
+    nh, nw = noise_u8.shape[:2]
+    u = ((np.arange(w, dtype=np.float32) + 0.5) / max(w, 1) * float(scale_u) + off_u) % 1.0
+    v = ((np.arange(h, dtype=np.float32) + 0.5) / max(h, 1) * float(scale_v) + off_v) % 1.0
+    xi = np.clip((u * nw).astype(np.int32), 0, nw - 1)
+    yi = np.clip((v * nh).astype(np.int32), 0, nh - 1)
+    samp = noise_u8[np.ix_(yi, xi)].astype(np.float32) / 255.0
+    if samp.ndim == 3:
+        return samp[..., :3] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    return samp
+
+
+def bake_emissive_texture(info: Dict[str, Any], out_path: str, frame: float = 0.0) -> Optional[Dict[str, Any]]:
+    """Bake an MHW sRGB ``*_EMI.png`` from a source emissive/fire mask.
+
+    Silver Palace materials with ``Emissive Fire Mask``/``PM_Emissive`` and the source ``Embers``
+    parameters (Fire Color 1/2/3, Fire Strength in Light/Shade, Fire_TillingRG_SpeedBA, Distortion Map)
+    use the same formula as Gacha Setup's ``SP Embers`` node group, rendered at one static frame.
+    Materials with a plain emissive map (eyes) are copied as-is.
+    """
+    tex = info.get("textures") or {}
+    colors = info.get("colors") or {}
+    scalars = info.get("scalars") or {}
+    raw = tex.get("raw_slots") or {}
+    em_path = tex.get("emission") or _slot_path(raw, "Emissive Fire Mask", "PM_Emissive", "EmissiveMap")
+    if not em_path or not os.path.isfile(em_path):
+        return None
+
+    arr, w, h = _load_image_rgba_u8(em_path)
+    has_fire = bool(_find_param(colors, "Fire Color 2", "Fire Color 1", "Fire Color 3") is not None
+                    or _find_param(scalars, "Fire Strength in Light", "Fire Strength in Shade") is not None)
+
+    if not has_fire:
+        out = np.empty((h, w, 4), dtype=np.uint8)
+        out[..., :3] = arr[..., :3]
+        out[..., 3] = 255
+        _save_image_rgba_u8(out, out_path)
+        return {
+            "source": os.path.abspath(em_path), "output": os.path.abspath(out_path),
+            "mode": "emissive_copy", "width": w, "height": h,
+            "mean_rgb": [round(float(out[..., c].mean()), 2) for c in range(3)],
+            "max_rgb": [int(out[..., c].max()) for c in range(3)],
+            "coverage_pct": round(float((out[..., :3].max(axis=2) > 8).mean() * 100.0), 2),
+        }
+
+    mask = arr[..., 0].astype(np.float32) / 255.0
+    coal = _color_floats(colors, "Fire Color 1", "FireColor1", default=(0.19, 0.038, 0.004))
+    flame = _color_floats(colors, "Fire Color 2", "FireColor2", default=(0.82, 0.13, 0.014))
+    core = _color_floats(colors, "Fire Color 3", "FireColor3", default=(1.0, 1.0, 0.0))
+
+    noise_path = _slot_path(raw, "Distortion Map", "T_Lava_Noise")
+    if noise_path and os.path.isfile(noise_path):
+        noise_arr, _, _ = _load_image_rgba_u8(noise_path)
+    else:
+        noise_arr = np.full((16, 16, 4), 128, dtype=np.uint8)
+        noise_arr[..., 3] = 255
+
+    tiling = _find_param(colors, "Fire_TillingRG_SpeedBA")
+    if isinstance(tiling, (list, tuple)) and len(tiling) >= 4:
+        scale_u = float(tiling[0]) if float(tiling[0]) > 0 else 6.0
+        scale_v = float(tiling[1]) if float(tiling[1]) > 0 else 4.0
+        speed_u, speed_v = float(tiling[2]), float(tiling[3])
+        off_u, off_v = speed_u * float(frame) / 24.0, speed_v * float(frame) / 24.0
+    else:
+        scale_u, scale_v, off_u, off_v = 6.0, 4.0, 0.0, 0.0
+
+    noise = _sample_luma(noise_arr, h, w, scale_u, scale_v, off_u, off_v)
+    heat = mask * (noise * 1.55 + 0.84)
+    t1 = _smoothstep(heat, 0.01, 0.32)[..., None]
+    colour = coal[None, None, :] * (1.0 - t1) + flame[None, None, :] * t1
+    t2 = _smoothstep(heat, 0.33, 1.22)[..., None]
+    colour = colour * (1.0 - t2) + core[None, None, :] * t2
+
+    strength = float(_find_param(scalars, "Fire Strength in Light", default=3.0))
+    strength = max(0.5, min(8.0, strength))
+    glow = _smoothstep(heat, 0.009, 0.43)
+    radiance = colour * (glow * strength)[..., None] / max(1.0, strength)
+
+    out = np.empty((h, w, 4), dtype=np.uint8)
+    srgb = _linear_to_srgb(np.clip(radiance, 0.0, 1.0))
+    out[..., :3] = np.rint(srgb * 255.0).astype(np.uint8)
+    out[..., 3] = 255
+    _save_image_rgba_u8(out, out_path)
+    return {
+        "source": os.path.abspath(em_path),
+        "noise_source": os.path.abspath(noise_path) if noise_path else None,
+        "output": os.path.abspath(out_path),
+        "mode": "sp_embers_static",
+        "width": w, "height": h,
+        "tiling": [scale_u, scale_v],
+        "frame": float(frame),
+        "fire_colors_rgb": [coal.tolist(), flame.tolist(), core.tolist()],
+        "fire_strength_light": strength,
+        "mean_rgb": [round(float(out[..., c].mean()), 2) for c in range(3)],
+        "max_rgb": [int(out[..., c].max()) for c in range(3)],
+        "coverage_pct": round(float((out[..., :3].max(axis=2) > 8).mean() * 100.0), 2),
+    }
+
+
+def bake_toon_hair_highlights(bml_path: str, info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Paint static Kajiya highlight bands into a hair ``*_BML.png`` from the source masks/colours."""
+    if not info.get("is_hair_material"):
+        return None
+    raw = (info.get("textures") or {}).get("raw_slots") or {}
+    colors = info.get("colors") or {}
+    mask_path = _slot_path(raw, "SpecularMask", "Anisotropy Mask", "Aniso Mask")
+    if not mask_path or not os.path.isfile(mask_path):
+        return None
+    arr, w, h = _load_image_rgba_u8(bml_path)
+    m_arr, _, _ = _load_image_rgba_u8(mask_path)
+    m_arr = _resize_nearest(m_arr, h, w).astype(np.float32) / 255.0
+    primary = m_arr[..., 1]
+    secondary = m_arr[..., 2]
+
+    inner = _color_floats(colors, "Kajiya1_Inner Color", "Kajiya1_InnerColor", default=(0.80, 0.75, 0.72))
+    edge = _color_floats(colors, "Kajiya1_Edge Color", "Kajiya1_EdgeColor", default=(0.60, 0.49, 0.44))
+    k2 = _color_floats(colors, "Kajiya2_Color", "Kajiya2Color", default=(0.74, 0.50, 0.42))
+    col1 = edge * 0.35 + inner * 0.65
+
+    base_lin = _srgb_to_linear(arr[..., :3].astype(np.float32) / 255.0)
+    out_lin = base_lin.copy()
+    for mask, amount, col in ((primary, 0.40, col1), (secondary, 0.24, k2)):
+        eff = np.clip(mask * amount, 0.0, 1.0)[..., None]
+        out_lin = 1.0 - (1.0 - out_lin) * (1.0 - col[None, None, :] * eff)
+    out = arr.copy()
+    out[..., :3] = np.rint(_linear_to_srgb(np.clip(out_lin, 0.0, 1.0)) * 255.0).astype(np.uint8)
+    out[..., 3] = 255
+    _save_image_rgba_u8(out, bml_path)
+    return {
+        "output": os.path.abspath(bml_path),
+        "mask_source": os.path.abspath(mask_path),
+        "mode": "sp_toon_hair_highlights",
+        "primary_px": int((primary > 0.1).sum()),
+        "secondary_px": int((secondary > 0.1).sum()),
+    }
+
+
+def composite_emissive_into_bml(bml_path: str, emi_path: str, gain: float = 0.95) -> Dict[str, Any]:
+    """Add a black-backed emissive map (static embers) into a BML albedo.
+
+    MHW PL_Mt has one emissive slot and the anime single-texture recipe sets EmissiveMap = Albedo, so
+    the baked glow has to live in the BML itself; otherwise the rest of the outfit loses its self-glow.
+    """
+    bml, w, h = _load_image_rgba_u8(bml_path)
+    emi, ew, eh = _load_image_rgba_u8(emi_path)
+    if (eh, ew) != (h, w):
+        emi = _resize_nearest(emi, h, w)
+    base_lin = _srgb_to_linear(bml[..., :3].astype(np.float32) / 255.0)
+    emi_lin = _srgb_to_linear(emi[..., :3].astype(np.float32) / 255.0)
+    out_lin = np.clip(base_lin + emi_lin * float(gain), 0.0, 1.0)
+    out = bml.copy()
+    out[..., :3] = np.rint(_linear_to_srgb(out_lin) * 255.0).astype(np.uint8)
+    _save_image_rgba_u8(out, bml_path)
+    changed = float((emi[..., :3].max(axis=2) > 8).mean() * 100.0)
+    return {
+        "bml_output": os.path.abspath(bml_path),
+        "emissive_source": os.path.abspath(emi_path),
+        "mode": "add_embers_into_bml",
+        "gain": float(gain),
+        "glow_coverage_pct": round(changed, 2),
+        "mean_rgb_after": [round(float(out[..., c].mean()), 2) for c in range(3)],
+    }
+
+
+def _toon_outline_tint(materials: Dict[str, Dict[str, Any]]) -> Optional[tuple]:
+    """Warm dark ink from Silver Palace PowerOutlineColor; None keeps the default ink."""
+    for info in materials.values():
+        if info.get("game") != "SILVER_PALACE":
+            continue
+        col = _find_param(info.get("colors") or {}, "PowerOutlineColor")
+        if isinstance(col, (list, tuple)) and len(col) >= 3:
+            power = np.rint(_linear_to_srgb(np.clip(np.array(col[:3], dtype=np.float32), 0.0, 1.0)) * 255.0)
+            ink = np.array([48.0, 48.0, 56.0], dtype=np.float32)
+            tint = ink * 0.76 + power * 0.24
+            return tuple(int(v) for v in np.rint(np.clip(tint, 0, 255)))
+    return None
+
+
+# ---------------------------------------------------------------------------
 # High-Level Batch Converter + TexConv Manifest Builder
 # ---------------------------------------------------------------------------
 
-def _write_shell_textures(meshes, out_dir: str) -> List[Dict[str, Any]]:
+def _write_shell_textures(meshes, out_dir: str, outline_ink: Optional[tuple] = None) -> List[Dict[str, Any]]:
     """Small textures for the parts this add-on builds itself: outline ink and cloth lining."""
     names = {m.name.split(".")[0] for o in meshes if o.type == "MESH" for m in o.data.materials if m}
     entries: List[Dict[str, Any]] = []
@@ -361,7 +608,8 @@ def _write_shell_textures(meshes, out_dir: str) -> List[Dict[str, Any]]:
 
     if any(n.startswith("MHW_Out") for n in names):
         # (48, 48, 56) is the preview ink (0.03, 0.03, 0.04 linear)
-        add("MHW_Outline_BML.png", flat((48, 48, 56)), "albedo_bml", "BC7_UNORM_SRGB", 31, True, "Outline ink.")
+        add("MHW_Outline_BML.png", flat(outline_ink or (48, 48, 56)), "albedo_bml", "BC7_UNORM_SRGB", 31, True,
+            "Outline ink" + (" tinted from PowerOutlineColor." if outline_ink else "."))
         add("MHW_Outline_RMT.png", flat((250, 0, 0)), "rmt", "BC7_UNORM", 30, False, "Outline: fully matte.")
     img = bpy.data.images.get(LINING_PALETTE_IMAGE)
     if img is not None and any(n == "MHW_Cloth_InnerLining" for n in names):
@@ -384,11 +632,15 @@ def convert_character_textures(
     hair_roughness: float = 0.90,
     derive_rmt_from_mask: bool = False,
     meshes=None,
+    bake_sp_embers: bool = False,
+    bake_toon_look: bool = False,
 ) -> Dict[str, Any]:
     """Convert all character textures in ``source_dir`` to MHW PNGs + ``texconv_manifest.json``.
 
     ``meshes`` (the prepared scene) limits the work to materials that are still used and tells the
     tights fix where the legs are. Without it every material converts and tights stay as they are.
+    ``bake_sp_embers`` bakes a static Silver Palace embers/fire emissive ``*_EMI.png`` per fire material;
+    ``bake_toon_look`` paints static Kajiya hair highlights and tints outlines with PowerOutlineColor.
     """
     os.makedirs(out_dir, exist_ok=True)
     materials = load_material_metadata(source_dir)
@@ -405,6 +657,9 @@ def convert_character_textures(
     converted_bml: Dict[str, str] = {}
     converted_nm: Dict[str, str] = {}
     converted_rmt: Dict[str, str] = {}
+    converted_emi: Dict[str, str] = {}
+    baked_toon_bml = set()
+    composited_embers_bml = set()
 
     for canon, info in sorted(materials.items()):
         mname = info["material_name"]
@@ -450,6 +705,12 @@ def convert_character_textures(
                     mmd_atlas_override_path=override,
                 )
                 converted_bml[bml_key] = bml_out
+                if (bake_toon_look and info["game"] == "SILVER_PALACE"
+                        and info["is_hair_material"] and bml_key not in baked_toon_bml):
+                    toon_bake = bake_toon_hair_highlights(bml_out, info)
+                    if toon_bake:
+                        mrep["toon_hair_bake"] = toon_bake
+                    baked_toon_bml.add(bml_key)
                 if is_eye_soft:
                     manifest_entries.append({
                         "file": os.path.basename(bml_out),
@@ -478,6 +739,37 @@ def convert_character_textures(
                         "stats": bml_res,
                     })
             mrep["outputs"]["bml"] = converted_bml[bml_key]
+            if bake_sp_embers and info["game"] == "SILVER_PALACE":
+                emi_key = f"{base_stem.lower()}_emi"
+                if emi_key not in converted_emi:
+                    emi_out = os.path.join(out_dir, f"{base_stem}_EMI.png")
+                    ember = bake_emissive_texture(info, emi_out)
+                    if ember:
+                        converted_emi[emi_key] = emi_out
+                        manifest_entries.append({
+                            "file": os.path.basename(emi_out),
+                            "role": "emissive_emi",
+                            "tex_format_id": 31,
+                            "dxgi_format": "BC7_UNORM_SRGB",
+                            "u32_17_srgb": 1,
+                            "texconv_args": ["-f", "BC7_UNORM_SRGB", "-srgb", "-y"],
+                            "notes": (
+                                "Static Silver Palace Embers/fire glow baked into a separate emissive map; "
+                                "bind to tEmissiveMap with bBaseColorEmissive=0 and keep tAlbedoMap on the BML."
+                                if ember["mode"] == "sp_embers_static" else
+                                "Source emissive map copied as a separate emissive texture (eyes)."
+                            ),
+                            "stats": ember,
+                        })
+                if emi_key in converted_emi:
+                    mrep["outputs"]["emi"] = converted_emi[emi_key]
+                    bml_path = converted_bml[bml_key]
+                    if bml_path not in composited_embers_bml and any(
+                            "sp_embers_static" in str(e.get("stats", {}).get("mode", ""))
+                            for e in manifest_entries if e.get("file") == os.path.basename(converted_emi[emi_key])):
+                        mrep["embers_bml_composite"] = composite_emissive_into_bml(
+                            bml_path, converted_emi[emi_key])
+                        composited_embers_bml.add(bml_path)
         elif info["base_color"]:
             # No picture at all: the game paints the part in one plain colour
             out_path = os.path.join(out_dir, f"{mname}_Flat_BML.png")
@@ -563,7 +855,10 @@ def convert_character_textures(
         material_reports[mname] = mrep
 
     if meshes:
-        manifest_entries.extend(_write_shell_textures(meshes, out_dir))
+        manifest_entries.extend(_write_shell_textures(
+            meshes, out_dir,
+            outline_ink=_toon_outline_tint(materials) if bake_toon_look else None,
+        ))
 
     manifest = {
         "schema_version": 1,
@@ -578,6 +873,12 @@ def convert_character_textures(
             "normal_nm": "texconv.exe -f BC5_UNORM -y <file>  (MHW .tex fmt=26, u32@17=0; NO -srgb)",
             "rmt": "texconv.exe -f BC7_UNORM -y <file>  (MHW .tex fmt=30, u32@17=1; NO -srgb)",
             "albedo_eye_alpha": "texconv.exe -f R8G8B8A8_UNORM_SRGB -srgb -y <file>  (MHW .tex fmt=9, u32@17=1)",
+            "emissive_emi": "texconv.exe -f BC7_UNORM_SRGB -srgb -y <file>  (MHW .tex fmt=31, u32@17=1)",
+        },
+        "bake_options": {
+            "bake_sp_embers": bool(bake_sp_embers),
+            "bake_toon_look": bool(bake_toon_look),
+            "emissive_baked": sorted(os.path.basename(p) for p in converted_emi.values()),
         },
         "textures": manifest_entries,
         "materials": material_reports,

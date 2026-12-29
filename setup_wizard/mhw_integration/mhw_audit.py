@@ -236,7 +236,8 @@ def audit_mhw_readiness(
         vgn = {vg.index: vg.name for vg in obj.vertex_groups}
         used_in_obj = set()
         for v in obj.data.vertices:
-            nz = [g for g in v.groups if g.weight > 1e-5]
+            nz = [g for g in v.groups
+                  if g.weight > 1e-5 and not vgn.get(g.group, "").startswith("MHW_PHYS_KIND_")]
             c = len(nz)
             if c > max_w_per_v:
                 max_w_per_v = c
@@ -257,6 +258,8 @@ def audit_mhw_readiness(
                         if nm in bone_names_set:
                             bone_vert_counts[nm] += 1
         for vg in obj.vertex_groups:
+            if vg.name.startswith("MHW_PHYS_KIND_"):
+                continue  # temporary Phase-5 source physics kind tags, removed by Set Physics
             if vg.name not in used_in_obj:
                 empty_vgs.append(f"{obj.name}:{vg.name}")
             if armature and vg.name not in bone_names_set:
